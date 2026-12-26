@@ -33,6 +33,31 @@ class Renderer : GLSurfaceView.Renderer {
     @Volatile var handTracker: HandTracker? = null
     @Volatile var surfaceTexture: SurfaceTexture? = null
     @Volatile var panelTexture: SurfaceTexture? = null
+    @Volatile var uiTexture: SurfaceTexture? = null
+    @Volatile private var uiDirty = false
+    @Volatile var uiRequest = 0
+    var onUiTouch: ((Int, Float, Float) -> Unit)? = null
+    private var uiTex = 0
+    private val uiTexMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
+    private var uiVisible = false
+    private var uiYaw = 0f
+    private val uiDist = 1.45f
+    private val uiY = 0.32f
+    private val uiW = 1.2f
+    private val uiH = 0.9f
+    private var dockYaw = 0f
+
+    // Texto flotante: hora, puntos y avisos
+    @Volatile private var message = ""
+    @Volatile private var messageUntil = 0L
+    private var statusTex = 0
+    private var statusText = ""
+    private var hover = -1
+    private var cursorX = 0f
+    private var cursorY = 0f
+    private var cursorOn = false
+    private var pinched = false
+    private var palmSince = 0L
     @Volatile var onSurfaceReady: (() -> Unit)? = null
     @Volatile private var camDirty = false
     @Volatile private var panelDirty = false
@@ -77,8 +102,10 @@ class Renderer : GLSurfaceView.Renderer {
     private var touchPitch = 0f
     private var baseYaw = 0f
     private var needRecenter = true
-    private var camPitch = Float.NaN
-    private var lastFlowPitch = 0f
+    @Volatile var camGain = 1f
+    private var camYaw = 0f
+    private var shownYaw = 0f
+    private var lastFlow = 0f
 
     private var progCam = 0
     private var camPos = 0
@@ -100,13 +127,13 @@ class Renderer : GLSurfaceView.Renderer {
     private var dockTex = 0
     private var dockBitmap: Bitmap? = null
     private var dockTexDirty = true
-    private val dockWidthWorld = 1.6f
+    private val dockWidthWorld = 1.75f
     private val dockHeightWorld = 0.34f
     private val dockDist = 1.3f
     private val dockY = -0.30f
 
-    private val dockLabels = listOf("Apps","YouTube","Spotify","Wiki","Galería","Reloj","Pizarra","Escanear","Juego")
-    private val dockIcons = listOf("▦","▶","♫","W","▣","◷","✎","⬚","🎮")
+    private val dockLabels = listOf("Apps","YouTube","Spotify","Wiki","Galería","Reloj","Pizarra","Escanear","Juego","Ajustes")
+    private val dockIcons = listOf("▦","▶","♫","W","▣","◷","✎","⬚","🎮","⚙")
     private val dockRects = ArrayList<RectF>()
 
     // Panel de la app flotante y su barra
@@ -152,6 +179,7 @@ class Renderer : GLSurfaceView.Renderer {
     private class Trash(val x: Float, val z: Float)
     private val trash = ArrayList<Trash>()
     private var handNdc: Pair<Float, Float>? = null
+    private var handState: HandTracker.Hand? = null
 
     private var gazeTarget = -1
     private var gazeSince = 0L
@@ -170,6 +198,8 @@ class Renderer : GLSurfaceView.Renderer {
     private val bmpQuad = floats(-.5f,-.5f,0f, 0f,1f,  .5f,-.5f,0f, 1f,1f,  -.5f,.5f,0f, 0f,0f,  .5f,.5f,0f, 1f,0f)
     private val floorQuad = floats(-4f,0f,-4f, 4f,0f,-4f, -4f,0f,4f, 4f,0f,4f)
     private val reticle = floats(-.012f,0f,0f, .012f,0f,0f, 0f,-.02f,0f, 0f,.02f,0f)
+
+    private val highlight = floats(-.5f,-.5f,0f, .5f,-.5f,0f, -.5f,.5f,0f, .5f,.5f,0f)
 
     private val gridVerts: FloatBuffer by lazy {
         val v = ArrayList<Float>()
@@ -194,7 +224,12 @@ class Renderer : GLSurfaceView.Renderer {
     fun setFloorY(y: Float) { floorY = y }
     fun setStereo(v: Boolean) { stereoMode = v }
     fun setCameraSize(w: Int, h: Int) { camAspect = maxOf(w, h).toFloat() / minOf(w, h) }
-    fun recenter() { needRecenter = true; touchYaw = 0f; touchPitch = 0f }
+    fun recenter() { needRecenter = true; touchYaw = 0f; touchPitch = 0f; dockYaw = 0f }
+
+    fun showMessage(m: String) {
+        message = m
+        messageUntil = SystemClock.uptimeMillis() + 3500
+    }
 
     @Volatile private var panelRequest = 0
     fun requestPanel() { panelRequest = 1 }
@@ -337,6 +372,16 @@ class Renderer : GLSurfaceView.Renderer {
         uploadBarTex()
         dockTexDirty = true
 
+        uiTex = externalTexture()
+        uiTexture = SurfaceTexture(uiTex).apply {
+            setDefaultBufferSize(FloatingUi.W, FloatingUi.H)
+            setOnFrameAvailableListener({ uiDirty = true }, Handler(Looper.getMainLooper()))
+        }
+        val st = IntArray(1)
+        GLES20.glGenTextures(1, st, 0)
+        statusTex = st[0]
+        statusText = ""
+
         onSurfaceReady?.invoke()
         onPanelRecreated?.invoke()
     }
@@ -449,16 +494,17 @@ class Renderer : GLSurfaceView.Renderer {
             System.arraycopy(eyeView, 0, view, 0, 16)
             Matrix.rotateM(view, 0, baseYaw, 0f, 1f, 0f)
         } else {
-            // Giro por cámara. Arriba/abajo: la cámara responde y el acelerómetro corrige la deriva
+            // Giro a los lados por cámara; inclinación directa del acelerómetro
             val flow = if (useFlow) c?.getFlowYaw() ?: 0f else 0f
-            if (needRecenter && useFlow) { baseYaw = flow; needRecenter = false }
-            val accPitch = s?.pitch ?: 0f
-            val flowPitch = c?.getFlowPitch() ?: 0f
-            if (camPitch.isNaN() || !useFlow) camPitch = accPitch
-            else camPitch += (flowPitch - lastFlowPitch) + (accPitch - camPitch) * 0.03f
-            lastFlowPitch = flowPitch
-            Matrix.rotateM(view, 0, -camPitch.coerceIn(-89f, 89f), 1f, 0f, 0f)
-            Matrix.rotateM(view, 0, -(flow - baseYaw), 0f, 1f, 0f)
+            camYaw += (flow - lastFlow) * camGain
+            lastFlow = flow
+            // La cámara da ~30 datos por segundo: se interpola para que no vaya a saltos
+            shownYaw += (camYaw - shownYaw) * 0.45f
+            if (needRecenter && useFlow) { baseYaw = camYaw; shownYaw = camYaw; needRecenter = false }
+            val roll = if (s != null) VyroMath.rollFromGravity(s.gx, s.gy, displayDeg) else 0f
+            Matrix.rotateM(view, 0, roll, 0f, 0f, 1f)
+            Matrix.rotateM(view, 0, -(s?.pitch ?: 0f), 1f, 0f, 0f)
+            Matrix.rotateM(view, 0, -(shownYaw - baseYaw), 0f, 1f, 0f)
         }
         Matrix.rotateM(view, 0, -touchYaw, 0f, 1f, 0f)
     }
@@ -478,6 +524,11 @@ class Renderer : GLSurfaceView.Renderer {
                 panelTexture?.updateTexImage()
                 panelTexture?.getTransformMatrix(panelTexMatrix)
             }
+            if (uiDirty) {
+                uiDirty = false
+                uiTexture?.updateTexImage()
+                uiTexture?.getTransformMatrix(uiTexMatrix)
+            }
         } catch (e: Exception) {
             Log.e("VYRO", "updateTexImage: ${e.message}")
         }
@@ -493,7 +544,13 @@ class Renderer : GLSurfaceView.Renderer {
             1 -> { panelYaw = currentYaw(); panelVisible = true; panelRequest = 0 }
             -1 -> { panelVisible = false; panelRequest = 0 }
         }
+        when (uiRequest) {
+            1 -> { uiYaw = currentYaw(); uiVisible = true; uiRequest = 0 }
+            -1 -> { uiVisible = false; uiRequest = 0 }
+        }
+        updateStatus()
         updateScan()
+        updateHand()
         updateGame()
         updateGaze()
 
@@ -605,9 +662,69 @@ class Renderer : GLSurfaceView.Renderer {
         tiles = if (v.isEmpty()) null else floats(*v.toFloatArray())
     }
 
+    private val clockFormat = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+
+    private fun updateStatus() {
+        val msg = if (SystemClock.uptimeMillis() < messageUntil) message else ""
+        val head = clockFormat.format(java.util.Date()) + if (score > 0) "  ·  Puntos: $score" else ""
+        val text = "$head\n$msg"
+        if (text == statusText) return
+        statusText = text
+        val bmp = Bitmap.createBitmap(1024, 128, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = 36f }
+        val back = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(170, 12, 16, 36) }
+        fun pill(t: String, y: Float) {
+            val half = minOf(p.measureText(t) / 2f + 28f, 510f)
+            cv.drawRoundRect(RectF(512f - half, y, 512f + half, y + 56f), 28f, 28f, back)
+            p.color = Color.WHITE
+            cv.drawText(t, 512f, y + 40f, p)
+        }
+        pill(head, 4f)
+        if (msg.isNotEmpty()) { p.textSize = 30f; pill(msg, 68f) }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, statusTex)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+        bmp.recycle()
+    }
+
+    /** Pellizco = tocar / arrastrar. Palma abierta 1 s = traer el menú enfrente. */
+    private fun updateHand() {
+        val h = handTracker?.hand
+        handState = h
+        if (h == null) {
+            if (pinched) pointerUp(cursorX, cursorY)
+            pinched = false; cursorOn = false; handNdc = null; palmSince = 0L
+            return
+        }
+        val (tx, ty) = imageToNdc(Pair(h.x, h.y))
+        if (!cursorOn) { cursorX = tx; cursorY = ty; cursorOn = true }
+        // Suaviza el temblor sin frenar los movimientos grandes
+        val k = (0.15f + hypot(tx - cursorX, ty - cursorY) * 3f).coerceAtMost(0.8f)
+        cursorX += (tx - cursorX) * k
+        cursorY += (ty - cursorY) * k
+        handNdc = Pair(cursorX, cursorY)
+
+        if (h.pinch && !pinched) pointerDown(cursorX, cursorY)
+        else if (h.pinch) pointerMove(cursorX, cursorY)
+        else if (pinched) pointerUp(cursorX, cursorY)
+        pinched = h.pinch
+
+        val now = SystemClock.uptimeMillis()
+        if (!h.open) palmSince = 0L
+        else if (palmSince == 0L) palmSince = now
+        else if (palmSince > 0L && now - palmSince > 1000) {
+            dockYaw = currentYaw()
+            if (panelVisible) panelYaw = dockYaw
+            if (uiVisible) uiYaw = dockYaw
+            palmSince = -1L // una sola vez hasta cerrar la mano
+        }
+    }
+
     private fun updateGame() {
         val ht = handTracker
-        handNdc = ht?.hand?.let { imageToNdc(it) }
         if (!gameMode || ht == null) return
         handNdc?.let { h -> trashAt(h.first, h.second, 0.18f)?.let { clean(it) } }
         // Objetos reales (opcional): se marcan como basura sobre el piso virtual
@@ -625,12 +742,15 @@ class Renderer : GLSurfaceView.Renderer {
     /** Qué hay en un punto de la pantalla: 0..8 dock, 100..103 barra, 200 panel, null nada. */
     private fun pick(nx: Float, ny: Float): Triple<Int, Float, Float>? {
         val d = rayAt(nx, ny)
+        if (uiVisible) {
+            VyroMath.hitPanel(d, uiYaw, uiDist, uiY, uiW, uiH)?.let { return Triple(300, it.first, it.second) }
+        }
         if (panelVisible) {
             VyroMath.hitPanel(d, panelYaw, panelDist, barY, barW, barH)?.let {
                 return Triple(100 + (it.first * 4).toInt().coerceIn(0, 3), it.first, it.second)
             }
         }
-        VyroMath.hitPanel(d, 0f, dockDist, dockY, dockWidthWorld, dockHeightWorld)?.let { (u, v) ->
+        VyroMath.hitPanel(d, dockYaw, dockDist, dockY, dockWidthWorld, dockHeightWorld)?.let { (u, v) ->
             val i = dockRects.indexOfFirst { it.contains(u, v) }
             if (i >= 0) return Triple(i, u, v)
         }
@@ -653,18 +773,85 @@ class Renderer : GLSurfaceView.Renderer {
         }
     }
 
+    private var downTarget = 0 // 0 nada, 200 app, 300 menú
+    private var startX = 0f
+    private var startY = 0f
+    private var startTime = 0L
+    private var startUv = Pair(0f, 0f)
+    private var endUv = Pair(0f, 0f)
+    private var dragged = false
+
+    private fun uvOn(target: Int, nx: Float, ny: Float): Pair<Float, Float>? = when (target) {
+        200 -> VyroMath.hitPanel(rayAt(nx, ny), panelYaw, panelDist, panelY, panelW, panelH)
+        300 -> VyroMath.hitPanel(rayAt(nx, ny), uiYaw, uiDist, uiY, uiW, uiH)
+        else -> null
+    }
+
+    private fun ui(action: Int, uv: Pair<Float, Float>) {
+        onUiTouch?.invoke(action, uv.first * FloatingUi.W, uv.second * FloatingUi.H)
+    }
+
+    private fun pointerDown(nx: Float, ny: Float) {
+        startX = nx; startY = ny; dragged = false
+        startTime = SystemClock.uptimeMillis()
+        val hit = pick(nx, ny)
+        downTarget = if (hit != null && hit.first >= 200) hit.first else 0
+        if (hit != null && downTarget != 0) {
+            startUv = Pair(hit.second, hit.third)
+            endUv = startUv
+            if (downTarget == 300) ui(MotionEvent.ACTION_DOWN, startUv)
+        }
+    }
+
+    private fun pointerMove(nx: Float, ny: Float) {
+        if (hypot(nx - startX, ny - startY) > 0.04f) dragged = true
+        val uv = uvOn(downTarget, nx, ny) ?: return
+        endUv = uv
+        if (downTarget == 300 && dragged) ui(MotionEvent.ACTION_MOVE, uv)
+    }
+
+    private fun pointerUp(nx: Float, ny: Float) {
+        val target = downTarget
+        downTarget = 0
+        when {
+            // si no se arrastró, se suelta donde se apretó para que el temblor no cancele el clic
+            target == 300 -> ui(MotionEvent.ACTION_UP, if (dragged) endUv else startUv)
+            target == 200 && dragged -> onPanelSwipe?.invoke(
+                (startUv.first * FloatingApp.W).toInt(), (startUv.second * FloatingApp.H).toInt(),
+                (endUv.first * FloatingApp.W).toInt(), (endUv.second * FloatingApp.H).toInt(),
+                SystemClock.uptimeMillis() - startTime
+            )
+            target == 200 -> activate(200, startUv.first, startUv.second)
+            !dragged -> {
+                val t = if (gameMode) trashAt(nx, ny, 0.2f) else null
+                if (t != null) clean(t) else pick(nx, ny)?.let { if (it.first < 200) activate(it.first, it.second, it.third) }
+            }
+        }
+    }
+
     /** En el visor no se puede tocar la pantalla: mirar fijo 1,5 s equivale a tocar. */
     private fun updateGaze() {
-        if (!stereoMode) { gazeTarget = -1; return }
+        val pointed = handNdc?.let { pick(it.first, it.second) }
+        hover = pointed?.first?.takeIf { it < 100 } ?: -1
+        if (!stereoMode || cursorOn) { gazeTarget = -1; return }
         val t = if (gameMode) trashAt(0f, 0f, 0.15f) else null
         val hit = pick(0f, 0f)
-        val target = if (t != null) 1000 + System.identityHashCode(t) % 100000
-            else if (hit != null && hit.first != 200) hit.first else -1
+        if (hit != null && hit.first < 100) hover = hit.first
+        val target = when {
+            t != null -> 100000 + System.identityHashCode(t) % 100000
+            hit == null || hit.first == 200 -> -1
+            hit.first == 300 -> 1000 + (hit.second * 12).toInt() * 20 + (hit.third * 9).toInt()
+            else -> hit.first
+        }
         val now = SystemClock.uptimeMillis()
         if (target != gazeTarget) { gazeTarget = target; gazeSince = now; gazeFired = false; return }
         if (target < 0 || gazeFired || now - gazeSince < 1500) return
         gazeFired = true
-        if (t != null) clean(t) else if (hit != null) activate(hit.first, hit.second, hit.third)
+        if (t != null) clean(t)
+        else if (hit != null && hit.first == 300) {
+            ui(MotionEvent.ACTION_DOWN, Pair(hit.second, hit.third))
+            ui(MotionEvent.ACTION_UP, Pair(hit.second, hit.third))
+        } else if (hit != null) activate(hit.first, hit.second, hit.third)
     }
 
     private fun drawExternal(tex: Int, texMatrix: FloatArray, quad: FloatBuffer, matrix: FloatArray) {
@@ -760,16 +947,36 @@ class Renderer : GLSurfaceView.Renderer {
             drawBitmap(barTex)
         }
 
-        // Dock 3D
-        setModel(0f, 0f, dockY, -dockDist, dockWidthWorld, dockHeightWorld)
+        // Dock 3D, con resaltado de lo que se apunta
+        setModel(dockYaw, 0f, dockY, -dockDist, dockWidthWorld, dockHeightWorld)
         drawBitmap(dockTex)
+        if (hover in dockRects.indices) {
+            val slot = dockRects[hover]
+            val x = (slot.centerX() - 0.5f) * dockWidthWorld
+            setModel(dockYaw, x, dockY, -dockDist + 0.01f, slot.width() * dockWidthWorld, dockHeightWorld * 0.9f)
+            drawColor(highlight, GLES20.GL_TRIANGLE_STRIP, 4, 0.4f, 0.8f, 1f, 0.3f)
+        }
+
+        if (uiVisible) {
+            setModel(uiYaw, 0f, uiY, -uiDist, uiW * 1.03f, uiH * 1.04f)
+            drawColor(highlight, GLES20.GL_TRIANGLE_STRIP, 4, 0.35f, 0.7f, 1f, 0.55f)
+            setModel(uiYaw, 0f, uiY, -uiDist, uiW, uiH)
+            drawExternal(uiTex, uiTexMatrix, panelQuad, mvp)
+        }
+
+        // Hora y avisos: flotan delante de la vista
+        Matrix.setIdentityM(model, 0)
+        Matrix.translateM(model, 0, eyeOffset, 0.68f, -1.4f)
+        Matrix.scaleM(model, 0, 1.1f, 0.1375f, 1f)
+        Matrix.multiplyMM(mvp, 0, proj, 0, model, 0)
+        drawBitmap(statusTex)
 
         // Dedo detectado (amarillo) y mira del visor
         handNdc?.let { (x, y) ->
             Matrix.setIdentityM(model, 0)
             Matrix.translateM(model, 0, x, y, 0f)
             Matrix.scaleM(model, 0, 3f, 3f, 1f)
-            drawColor(reticle, GLES20.GL_LINES, 4, 1f, 0.9f, 0.1f, 1f, model)
+            drawColor(reticle, GLES20.GL_LINES, 4, if (pinched) 0.2f else 1f, if (pinched) 1f else 0.9f, 0.1f, 1f, model)
         }
         if (stereoMode) {
             val busy = gazeTarget >= 0 && !gazeFired
@@ -806,9 +1013,7 @@ class Renderer : GLSurfaceView.Renderer {
     private var lastY = 0f
     private var downX = 0f
     private var downY = 0f
-    private var downTime = 0L
     private var moved = false
-    private var panelDown: Pair<Float, Float>? = null
 
     /** Toque en píxeles -> NDC del ojo tocado, con la misma distorsión que el shader. */
     private fun touchNdc(x: Float, y: Float): Pair<Float, Float> {
@@ -822,39 +1027,23 @@ class Renderer : GLSurfaceView.Renderer {
     }
 
     fun onTouch(action: Int, x: Float, y: Float) {
+        val (nx, ny) = touchNdc(x, y)
         when (action) {
             MotionEvent.ACTION_DOWN -> {
                 lastX = x; lastY = y; downX = x; downY = y; moved = false
-                downTime = SystemClock.uptimeMillis()
-                val (nx, ny) = touchNdc(x, y)
-                val hit = pick(nx, ny)
-                panelDown = if (hit != null && hit.first == 200) Pair(hit.second, hit.third) else null
+                pointerDown(nx, ny)
             }
             MotionEvent.ACTION_MOVE -> {
                 if (hypot(x - downX, y - downY) > 16f) moved = true
-                if (moved && panelDown == null) {
+                if (downTarget != 0) pointerMove(nx, ny)
+                else if (moved) {
+                    dragged = true
                     touchYaw -= (x - lastX) * 0.15f
                     touchPitch = (touchPitch - (y - lastY) * 0.15f).coerceIn(-80f, 80f)
                 }
                 lastX = x; lastY = y
             }
-            MotionEvent.ACTION_UP -> {
-                val (nx, ny) = touchNdc(x, y)
-                val start = panelDown
-                panelDown = null
-                if (moved) {
-                    val end = if (start != null) VyroMath.hitPanel(rayAt(nx, ny), panelYaw, panelDist, panelY, panelW, panelH) else null
-                    if (start != null && end != null) onPanelSwipe?.invoke(
-                        (start.first * FloatingApp.W).toInt(), (start.second * FloatingApp.H).toInt(),
-                        (end.first * FloatingApp.W).toInt(), (end.second * FloatingApp.H).toInt(),
-                        SystemClock.uptimeMillis() - downTime
-                    )
-                    return
-                }
-                val t = if (gameMode) trashAt(nx, ny, 0.2f) else null
-                if (t != null) { clean(t); return }
-                pick(nx, ny)?.let { activate(it.first, it.second, it.third) }
-            }
+            MotionEvent.ACTION_UP -> pointerUp(nx, ny)
         }
     }
 
