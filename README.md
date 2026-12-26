@@ -29,4 +29,4 @@ App nueva (`com.vyro.phoenix`), no hace falta desinstalar VYRO Official (`com.vy
 - **applicationId**: `com.vyro.phoenix` (app nueva, no hace falta desinstalar `com.vyro`).
 - **Rendimiento**: Rendimiento mejor a comparación con VYRO Official.
 
-<img width="2000" height="1064" alt="powered" src="https://github.com/user-attachments/assets/30600880-b9dd-4357-a0fc-c7e8540d80ce" />
+<img width="1080" height="640" alt="powered" src="https://github.com/user-attachments/assets/30600880-b9dd-4357-a0fc-c7e8540d80ce" />
