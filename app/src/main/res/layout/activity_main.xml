@@ -27,7 +27,7 @@
             android:layout_weight="1"
             android:text=""
             android:textColor="#FFFFFF"
-            android:textSize="18sp"/>
+            android:textSize="20sp"/>
 
         <TextView
             android:id="@+id/clock"
@@ -35,7 +35,7 @@
             android:layout_height="wrap_content"
             android:text="--:--"
             android:textColor="#FFFFFF"
-            android:textSize="18sp"
+            android:textSize="20sp"
             android:layout_marginEnd="16dp"/>
 
         <androidx.appcompat.widget.AppCompatButton
@@ -43,7 +43,7 @@
             android:layout_width="56dp"
             android:layout_height="56dp"
             android:text="⚙"
-            android:textSize="24sp"
+            android:textSize="26sp"
             android:background="@drawable/bg_circle_btn"
             android:textColor="#FFFFFF"/>
 
@@ -54,11 +54,11 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginBottom="110dp"
-        android:background="#CC14142A"
+        android:layout_marginBottom="120dp"
+        android:background="#DD14142A"
         android:padding="12dp"
         android:textColor="#FFFFFF"
-        android:textSize="15sp"
+        android:textSize="16sp"
         android:visibility="gone"/>
 
     <FrameLayout
