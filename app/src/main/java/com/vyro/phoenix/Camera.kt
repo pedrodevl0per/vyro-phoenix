@@ -19,6 +19,9 @@ class Camera(private val ctx: Context, private val renderer: Renderer) {
     private val executor = Executors.newSingleThreadExecutor()
     private var surfaceTexture: SurfaceTexture? = null
     private var surface: Surface? = null
+    private var started = false
+
+    fun isReady(): Boolean = started
 
     fun start() {
         if (ActivityCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA)
@@ -33,24 +36,38 @@ class Camera(private val ctx: Context, private val renderer: Renderer) {
 
     private fun bind() {
         val p = provider ?: return
-        // La textura y el SurfaceTexture ya fueron creados por el Renderer en onSurfaceCreated
-        val st = renderer.surfaceTexture ?: return
+        val st = renderer.surfaceTexture
+        if (st == null) {
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ bind() }, 200)
+            return
+        }
         surfaceTexture = st
         surface = Surface(st)
 
         val preview = Preview.Builder().build()
         preview.setSurfaceProvider { request ->
-            request.provideSurface(surface!!, executor) { }
+            val s = surface
+            if (s != null) {
+                request.provideSurface(s, executor) { }
+            } else {
+                request.willNotProvideSurface()
+            }
         }
 
-        p.unbindAll()
-        p.bindToLifecycle(ctx as LifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
+        try {
+            p.unbindAll()
+            p.bindToLifecycle(ctx as LifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
+            started = true
+        } catch (e: Exception) {
+            android.util.Log.e("VYRO", "Camera bind failed: ${e.message}")
+        }
     }
 
     fun stop() {
-        provider?.unbindAll()
+        try { provider?.unbindAll() } catch (_: Exception) {}
         surface?.release()
         surface = null
         surfaceTexture = null
+        started = false
     }
 }
