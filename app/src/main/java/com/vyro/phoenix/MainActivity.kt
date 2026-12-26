@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.view.Surface
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -71,11 +70,10 @@ class MainActivity : AppCompatActivity() {
             glView.renderer.onScore = { s -> runOnUiThread { score.text = if (s > 0) "Puntos: $s" else "" } }
 
             val prefs = getSharedPreferences("vyro", Context.MODE_PRIVATE)
-            val camH = prefs.getFloat("camH", 1.5f)
-            glView.renderer.setFloorY(-camH)
+            glView.renderer.setFloorY(-prefs.getFloat("camH", 1.5f))
             glView.renderer.forceFlow = prefs.getBoolean("forceFlow", false)
             glView.renderer.stereoMode = prefs.getBoolean("stereo", false)
-            glView.renderer.flipX = prefs.getBoolean("flipX", true)
+            glView.renderer.flipX = prefs.getBoolean("flipX", false)   // FIX: false para cámara trasera
             glView.renderer.ipd = prefs.getFloat("ipd", 0.064f)
             glView.renderer.distortionK1 = prefs.getFloat("k1", 0.22f)
             glView.renderer.vignette = prefs.getFloat("vig", 0.35f)
@@ -109,7 +107,7 @@ class MainActivity : AppCompatActivity() {
     private fun showMsg(s: String) {
         msgOverlay.text = s
         msgOverlay.visibility = View.VISIBLE
-        mainHandler.postDelayed({ msgOverlay.visibility = View.GONE }, 2200)
+        mainHandler.postDelayed({ msgOverlay.visibility = View.GONE }, 2400)
     }
 
     private fun handleDock(idx: Int) {
@@ -134,12 +132,17 @@ class MainActivity : AppCompatActivity() {
         if (!ShizukuBridge.hasPermission()) {
             showMsg("Aceptá el permiso de Shizuku...")
             ShizukuBridge.requestPermission {
-                runOnUiThread { floatingApp.open(pkg) }
+                runOnUiThread {
+                    if (!floatingApp.open(pkg)) {
+                        showMsg("No se pudo abrir flotante (revisá permiso superposición)")
+                    }
+                }
             }
             return
         }
-        floatingApp.open(pkg)
-        showMsg("Abriendo flotante")
+        if (!floatingApp.open(pkg)) {
+            showMsg("No se pudo abrir flotante (revisá permiso superposición)")
+        }
     }
 
     override fun onResume() {
