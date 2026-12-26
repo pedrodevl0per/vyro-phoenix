@@ -13,7 +13,7 @@ import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
 
-/** Todo corre en el hilo de análisis de la cámara. Coordenadas 0..1 con la imagen derecha. */
+/** La detección corre en su propio hilo para no frenar el giro. Coordenadas 0..1. */
 class HandTracker(private val context: Context) {
 
     var onStatus: ((String) -> Unit)? = null
@@ -24,8 +24,16 @@ class HandTracker(private val context: Context) {
     private var tried = false
     private var lastTime = 0L
     private var frame = 0
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val busy = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    @Volatile var hand: Pair<Float, Float>? = null
+    /** Punto entre pulgar e índice (0..1), pellizco y palma abierta. */
+    class Hand(val x: Float, val y: Float, val pinch: Boolean, val open: Boolean)
+
+    private var pinching = false
+    private var lastSeen = 0L
+
+    @Volatile var hand: Hand? = null
         private set
     @Volatile var objects: List<Pair<Float, Float>> = emptyList()
         private set
@@ -74,21 +82,54 @@ class HandTracker(private val context: Context) {
     }
 
     fun analyze(image: ImageProxy) {
-        if (!tried) init()
-        if (handLandmarker == null && objectDetector == null) return
+        if (worker.isShutdown) return
         val now = SystemClock.uptimeMillis()
-        if (now - lastTime < 100) return
+        if (now - lastTime < 50 || !busy.compareAndSet(false, true)) return
         lastTime = now
 
-        val raw = image.toBitmap()
-        val m = Matrix().apply { postRotate(image.imageInfo.rotationDegrees.toFloat()) }
+        // La copia se hace acá porque la imagen de la cámara se cierra al volver
+        val raw: Bitmap
+        val degrees = image.imageInfo.rotationDegrees.toFloat()
+        try {
+            raw = image.toBitmap()
+        } catch (e: Throwable) {
+            busy.set(false)
+            throw e
+        }
+        worker.execute {
+            try {
+                detect(raw, degrees, now)
+            } catch (e: Throwable) {
+                Log.e("VYRO", "Detección: ${e.message}")
+            } finally {
+                busy.set(false)
+            }
+        }
+    }
+
+    private fun detect(raw: Bitmap, degrees: Float, now: Long) {
+        if (!tried) init()
+        if (handLandmarker == null && objectDetector == null) return
+        val m = Matrix().apply { postRotate(degrees) }
         val bmp = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
         val mp = BitmapImageBuilder(bmp).build()
 
         val hands = handLandmarker?.detectForVideo(mp, now)?.landmarks()
-        hand = hands?.firstOrNull()?.get(8)?.let { Pair(it.x(), it.y()) } // punta del índice
+        val pts = hands?.firstOrNull()
+        if (pts != null) {
+            val xs = FloatArray(21) { pts[it].x() * bmp.width }
+            val ys = FloatArray(21) { pts[it].y() * bmp.height }
+            val (ratio, open) = VyroMath.handGesture(xs, ys)
+            // Dos umbrales distintos para que el clic no parpadee
+            pinching = if (pinching) ratio < 0.5f else ratio < 0.3f
+            lastSeen = now
+            hand = Hand((pts[4].x() + pts[8].x()) / 2f, (pts[4].y() + pts[8].y()) / 2f, pinching, open)
+        } else if (now - lastSeen > 300) { // un cuadro perdido no suelta el arrastre
+            pinching = false
+            hand = null
+        }
 
-        if (detectObjects && frame++ % 5 == 0) {
+        if (detectObjects && frame++ % 10 == 0) {
             // En objetos la caja viene en píxeles: se normaliza
             objects = objectDetector?.detectForVideo(mp, now)?.detections()?.map {
                 val b = it.boundingBox()
@@ -101,9 +142,13 @@ class HandTracker(private val context: Context) {
     }
 
     fun close() {
-        try { handLandmarker?.close() } catch (_: Throwable) {}
-        try { objectDetector?.close() } catch (_: Throwable) {}
-        handLandmarker = null
-        objectDetector = null
+        if (worker.isShutdown) return
+        worker.execute {
+            try { handLandmarker?.close() } catch (_: Throwable) {}
+            try { objectDetector?.close() } catch (_: Throwable) {}
+            handLandmarker = null
+            objectDetector = null
+        }
+        worker.shutdown()
     }
 }
