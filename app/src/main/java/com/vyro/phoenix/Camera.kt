@@ -27,15 +27,12 @@ class Camera(
     private val analysisExecutor = Executors.newSingleThreadExecutor()
     private var active = false
 
-    private var lastProfile: FloatArray? = null
+    private var lastFrame: IntArray? = null
     @Volatile private var flowYaw = 0f
-    @Volatile private var flowPitch = 0f
-    private var lastRows: FloatArray? = null
     private var held = 0
     @Volatile var needFlow = false
 
     fun getFlowYaw(): Float = flowYaw
-    fun getFlowPitch(): Float = flowPitch
 
     fun start() {
         active = true
@@ -84,7 +81,7 @@ class Camera(
             .build()
         analysis.setAnalyzer(analysisExecutor) { image ->
             try {
-                if (needFlow) analyzeFlow(image) else lastProfile = null
+                if (needFlow) analyzeFlow(image) else lastFrame = null
                 if (renderer.scanMode) analyzeFloor(image)
                 handTracker.analyze(image)
             } catch (e: Throwable) {
@@ -114,7 +111,7 @@ class Camera(
         renderer.onMessage?.invoke("Cámara: ${e.message}")
     }
 
-    /** Giroscopio por cámara: mide cuánto se corrió la imagen y acumula el ángulo. */
+    /** Giroscopio por cámara: sigue la imagen en chico (160x90) y acumula el giro. */
     private fun analyzeFlow(image: ImageProxy) {
         val w = image.width; val h = image.height
         val plane = image.planes[0]
@@ -123,45 +120,34 @@ class Camera(
         val sideways = rot == 90 || rot == 270
         val outW = if (sideways) h else w
         val outH = if (sideways) w else h
-
-        // canal verde como luminancia, en coordenadas de la imagen ya derecha
-        fun luma(ux: Int, uy: Int): Int {
-            val x: Int; val y: Int
-            when (rot) {
-                90 -> { x = uy; y = h - 1 - ux }
-                180 -> { x = w - 1 - ux; y = h - 1 - uy }
-                270 -> { x = w - 1 - uy; y = ux }
-                else -> { x = ux; y = uy }
+        val sw = 160; val sh = 90
+        val small = IntArray(sw * sh)
+        for (j in 0 until sh) for (i in 0 until sw) {
+            var sum = 0
+            // promedio de 4 puntos: menos ruido con poca luz
+            for (k in 0 until 4) {
+                val ux = (i * 2 + (k and 1)) * outW / (sw * 2)
+                val uy = (j * 2 + (k shr 1)) * outH / (sh * 2)
+                val x: Int; val y: Int
+                when (rot) {
+                    90 -> { x = uy; y = h - 1 - ux }
+                    180 -> { x = w - 1 - ux; y = h - 1 - uy }
+                    270 -> { x = w - 1 - uy; y = ux }
+                    else -> { x = ux; y = uy }
+                }
+                sum += buf.get(y * plane.rowStride + x * plane.pixelStride + 1).toInt() and 0xFF
             }
-            return buf.get(y * plane.rowStride + x * plane.pixelStride + 1).toInt() and 0xFF
+            small[j * sw + i] = sum / 4
         }
-
-        // Perfil de columnas (giro a los lados) y de filas (arriba/abajo)
-        val cols = FloatArray(160) { i ->
-            var sum = 0; var count = 0
-            for (uy in outH / 6 until outH * 5 / 6 step 4) { sum += luma(i * outW / 160, uy); count++ }
-            sum.toFloat() / count
-        }
-        val rows = FloatArray(90) { i ->
-            var sum = 0; var count = 0
-            for (ux in outW / 6 until outW * 5 / 6 step 4) { sum += luma(ux, i * outH / 90); count++ }
-            sum.toFloat() / count
-        }
-
-        val prevCols = lastProfile
-        val prevRows = lastRows
-        if (prevCols == null || prevRows == null) {
-            lastProfile = cols; lastRows = rows; held = 0
-            return
-        }
-        val dx = VyroMath.profileShift(prevCols, cols, 30)
-        val dy = VyroMath.profileShift(prevRows, rows, 20)
-        // Los movimientos lentos se juntan contra la misma imagen de referencia, así no se pierden
-        if (kotlin.math.abs(dx) < 0.3f && kotlin.math.abs(dy) < 0.3f && ++held < 10) return
-        lastProfile = cols; lastRows = rows; held = 0
-        // ~65° de campo horizontal y ~39° vertical en una cámara trasera común
-        if (kotlin.math.abs(dx) >= 0.3f) flowYaw -= dx * (65f / 160f)
-        if (kotlin.math.abs(dy) >= 0.3f) flowPitch -= dy * (39f / 90f)
+        val prev = lastFrame
+        if (prev == null) { lastFrame = small; held = 0; return }
+        val shift = VyroMath.blockShift(prev, small, sw, sh)
+        if (shift == null) { lastFrame = small; held = 0; return }
+        val moved = kotlin.math.abs(shift.first) >= 0.35f
+        // Lo lento se acumula contra la misma referencia; el temblor se ignora
+        if (!moved && ++held < 8) return
+        lastFrame = small; held = 0
+        if (moved) flowYaw -= shift.first * (65f / sw)
     }
 
     private var lastScan = 0L
@@ -207,7 +193,7 @@ class Camera(
         active = false
         renderer.onSurfaceReady = null
         try { provider?.unbindAll() } catch (_: Exception) {}
-        lastProfile = null
+        lastFrame = null
     }
 
     fun close() {
