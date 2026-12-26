@@ -2,9 +2,13 @@ package com.vyro.phoenix
 
 import android.content.Context
 import android.opengl.GLSurfaceView
+import android.util.AttributeSet
 import android.view.MotionEvent
 
-class GLView(context: Context) : GLSurfaceView(context) {
+class GLView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null
+) : GLSurfaceView(context, attrs) {
 
     val renderer = Renderer()
 
