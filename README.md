@@ -1,4 +1,4 @@
-# VYRO Phoenix
+# VYRO Phoenix | 2 de Mayo de 2026
 
 ¡VYRO Phoenix está aquí!
 
@@ -11,10 +11,10 @@ App nueva (`com.vyro.phoenix`), no hace falta desinstalar VYRO Official (`com.vy
 
 ## Requisitos
 - Android 8.0+ (minSdk 26)
-- 3 GB RAM mínimo, 4 GB recomendado
+- 4 GB RAM mínimo, 6 GB recomendado
 - WebView actualizado (para iframes de YouTube/Spotify/Wiki/Mapas)
 - Cámara trasera
-- Giroscopio recomendado (sin giroscopio usa flujo óptico de cámara)
+- Giroscopio recomendado.
 - Internet para YouTube, Spotify, Wiki, Mapas y modelos MediaPipe
 - Shizuku opcional (requiere ADB o root)
 
