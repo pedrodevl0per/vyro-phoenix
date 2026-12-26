@@ -76,7 +76,7 @@ class Renderer : GLSurfaceView.Renderer {
         uTex = GLES20.glGetUniformLocation(prog, "uTex")
 
         val px = ByteBuffer.allocateDirect(4 * 4).order(ByteOrder.nativeOrder())
-        px.put(byteArrayOf(0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255))
+        px.put(byteArrayOf(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1))
         px.position(0)
         val t = IntArray(1)
         GLES20.glGenTextures(1, t, 0)
