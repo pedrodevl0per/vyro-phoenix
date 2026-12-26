@@ -41,6 +41,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pantalla: Pantalla
     private lateinit var clock: TextView
     private lateinit var score: TextView
+    private lateinit var msgOverlay: TextView
     private var failed = false
 
     private val clockFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
@@ -68,12 +69,13 @@ class MainActivity : AppCompatActivity() {
             glView = findViewById(R.id.gl)
             clock = findViewById(R.id.clock)
             score = findViewById(R.id.score)
+            msgOverlay = findViewById(R.id.msgOverlay)
 
             pantalla = Pantalla(this, root)
             findViewById<Button>(R.id.cfgBtn).setOnClickListener { openCfg() }
 
             glView.renderer.onDockClick = { idx -> handleDock(idx) }
-            glView.renderer.onMessage = { msg -> runOnUiThread { toast(msg) } }
+            glView.renderer.onMessage = { msg -> runOnUiThread { showMsg(msg) } }
             glView.renderer.onScore = { s -> runOnUiThread { score.text = if (s > 0) "Puntos: $s" else "" } }
 
             val prefs = getSharedPreferences("vyro", Context.MODE_PRIVATE)
@@ -104,8 +106,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun toast(s: String) {
-        android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show()
+    private fun showMsg(s: String) {
+        msgOverlay.text = s
+        msgOverlay.visibility = View.VISIBLE
+        clockHandler.postDelayed({ msgOverlay.visibility = View.GONE }, 2000)
     }
 
     private fun handleDock(idx: Int) {
@@ -115,7 +119,7 @@ class MainActivity : AppCompatActivity() {
             2 -> openUrlOrApp("com.spotify.music", "https://open.spotify.com")
             3 -> openUrlOrApp("org.wikipedia", "https://es.m.wikipedia.org")
             4 -> openGallery()
-            5 -> openClock()
+            5 -> showClockDialog()
             6 -> showWhiteboard()
             7 -> glView.renderer.toggleScan()
             8 -> glView.renderer.toggleGame()
@@ -131,16 +135,14 @@ class MainActivity : AppCompatActivity() {
             .sortedBy { it.first.lowercase() }
 
         if (list.isEmpty()) {
-            toast("No hay apps")
+            showMsg("No hay apps")
             return
         }
 
         val labels = list.map { it.first }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Apps")
-            .setItems(labels) { _, i ->
-                launchApp(list[i].second)
-            }
+            .setItems(labels) { _, i -> launchApp(list[i].second) }
             .show()
     }
 
@@ -148,9 +150,9 @@ class MainActivity : AppCompatActivity() {
         val why = pantalla.check()
         if (why.isEmpty()) {
             pantalla.open(pkg)
-            toast("Abriendo flotante: $pkg")
+            showMsg("Abriendo flotante: $pkg")
         } else {
-            toast(why)
+            showMsg(why)
             launchNormal(pkg)
         }
     }
@@ -158,9 +160,9 @@ class MainActivity : AppCompatActivity() {
     private fun launchNormal(pkg: String) {
         try {
             val i = packageManager.getLaunchIntentForPackage(pkg)
-            if (i != null) startActivity(i) else toast("No se pudo abrir $pkg")
+            if (i != null) startActivity(i) else showMsg("No se pudo abrir $pkg")
         } catch (e: Exception) {
-            toast("Error: ${e.message}")
+            showMsg("Error: ${e.message}")
         }
     }
 
@@ -171,7 +173,7 @@ class MainActivity : AppCompatActivity() {
             else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (e: Exception) {
             try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-            catch (e2: Exception) { toast("No se pudo abrir $url") }
+            catch (e2: Exception) { showMsg("No se pudo abrir") }
         }
     }
 
@@ -179,22 +181,36 @@ class MainActivity : AppCompatActivity() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, MediaStore.Images.Media.EXTERNAL_CONTENT_URI))
         } catch (e: Exception) {
-            toast("No se pudo abrir galería")
+            showMsg("No se pudo abrir galería")
         }
     }
 
-    private fun openClock() {
-        try {
-            startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS))
-        } catch (e: Exception) {
-            toast(clockFormat.format(Date()))
+    private fun showClockDialog() {
+        val tv = TextView(this).apply {
+            textSize = 48f
+            setTextColor(Color.WHITE)
+            setPadding(40, 40, 40, 40)
+            gravity = android.view.Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#1A1A2E"))
         }
+        val fmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        val runnable = object : Runnable {
+            override fun run() {
+                tv.text = fmt.format(Date())
+                handler.postDelayed(this, 1000)
+            }
+        }
+        handler.post(runnable)
+        AlertDialog.Builder(this)
+            .setView(tv)
+            .setPositiveButton("Cerrar") { _, _ -> handler.removeCallbacks(runnable) }
+            .show()
     }
 
     private fun showWhiteboard() {
         val view = WhiteboardView(this)
         AlertDialog.Builder(this)
-            .setTitle("Pizarra")
             .setView(view)
             .setPositiveButton("Cerrar", null)
             .show()
@@ -205,15 +221,17 @@ class MainActivity : AppCompatActivity() {
         val ll = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(50, 30, 50, 30)
+            setBackgroundColor(Color.parseColor("#1A1A2E"))
         }
 
-        val lbl = TextView(this).apply { text = "Altura de cámara (m)" }
+        val lbl = TextView(this).apply { text = "Altura de cámara (m)"; setTextColor(Color.WHITE) }
         val seek = SeekBar(this).apply {
             max = 20
             progress = ((prefs.getFloat("camH", 1.5f) - 0.5f) * 10f).toInt().coerceIn(0, 20)
         }
         val value = TextView(this).apply {
             text = String.format(Locale.US, "%.1f m", 0.5f + seek.progress / 10f)
+            setTextColor(Color.WHITE)
         }
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
@@ -228,6 +246,7 @@ class MainActivity : AppCompatActivity() {
 
         val cb = CheckBox(this).apply {
             text = "Forzar movimiento por cámara (sin giroscopio)"
+            setTextColor(Color.WHITE)
             isChecked = prefs.getBoolean("forceFlow", false)
             setOnCheckedChangeListener { _, checked ->
                 glView.renderer.forceFlow = checked
@@ -239,14 +258,8 @@ class MainActivity : AppCompatActivity() {
             text = "Reiniciar escaneo"
             setOnClickListener {
                 glView.renderer.resetScan()
-                toast("Escaneo reiniciado")
+                showMsg("Escaneo reiniciado")
             }
-        }
-
-        val info = TextView(this).apply {
-            val gyro = sensors?.hasGyro == true
-            val frames = camera?.frames() ?: 0
-            text = "Cámara: ${camera?.isReady()}  ·  Frames: $frames\nGiroscopio: $gyro"
         }
 
         ll.addView(lbl)
@@ -254,10 +267,8 @@ class MainActivity : AppCompatActivity() {
         ll.addView(value)
         ll.addView(cb)
         ll.addView(reset)
-        ll.addView(info)
 
         AlertDialog.Builder(this)
-            .setTitle("Configuración")
             .setView(ll)
             .setPositiveButton("Cerrar", null)
             .show()
@@ -306,7 +317,6 @@ class WhiteboardView(context: Context) : View(context) {
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
-    private val path = Path()
     private var lastX = 0f
     private var lastY = 0f
 
@@ -323,8 +333,6 @@ class WhiteboardView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 lastX = event.x
                 lastY = event.y
-                path.reset()
-                path.moveTo(lastX, lastY)
             }
             MotionEvent.ACTION_MOVE -> {
                 val sx = event.x * bmp.width / width
