@@ -5,29 +5,28 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import kotlin.math.atan2
-import kotlin.math.sqrt
 
 class Sensors(context: Context) : SensorEventListener {
 
     private val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-    private val rot = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+    // Sin magnetómetro si se puede: no salta cerca de metales
+    private val rot = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+        ?: sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
     private val acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
-    private val rotMat = FloatArray(9)
-    private val orientation = FloatArray(3)
+    val hasGyro: Boolean = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null && rot != null
 
-    @Volatile var yaw = 0f
+    private val rotMat = FloatArray(9)
+    @Volatile var matrix: FloatArray? = null
+        private set
     @Volatile var pitch = 0f
-    @Volatile var roll = 0f
-    @Volatile var gravX = 0f
-    @Volatile var gravY = 0f
-    @Volatile var gravZ = 1f
-    @Volatile var hasGyro = false
+        private set
+    private var gx = 0f
+    private var gy = 0f
+    private var gz = 0f
 
     fun start() {
-        hasGyro = rot != null
-        rot?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+        if (hasGyro) sm.registerListener(this, rot, SensorManager.SENSOR_DELAY_GAME)
         acc?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
     }
 
@@ -36,28 +35,14 @@ class Sensors(context: Context) : SensorEventListener {
     }
 
     override fun onSensorChanged(e: SensorEvent) {
-        when (e.sensor.type) {
-            Sensor.TYPE_ROTATION_VECTOR -> {
-                SensorManager.getRotationMatrixFromVector(rotMat, e.values)
-                SensorManager.getOrientation(rotMat, orientation)
-                yaw = Math.toDegrees(orientation[0].toDouble()).toFloat()
-                pitch = Math.toDegrees(orientation[1].toDouble()).toFloat()
-                roll = Math.toDegrees(orientation[2].toDouble()).toFloat()
-            }
-            Sensor.TYPE_ACCELEROMETER -> {
-                gravX = e.values[0]
-                gravY = e.values[1]
-                gravZ = e.values[2]
-                if (!hasGyro) {
-                    val norm = sqrt(gravX * gravX + gravY * gravY + gravZ * gravZ)
-                    if (norm > 0.1f) {
-                        val accPitch = Math.toDegrees(
-                            atan2(gravY.toDouble(), sqrt((gravX * gravX + gravZ * gravZ).toDouble()))
-                        ).toFloat()
-                        pitch = pitch * 0.8f + accPitch * 0.2f
-                    }
-                }
-            }
+        if (e.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+            gx += (e.values[0] - gx) * 0.15f
+            gy += (e.values[1] - gy) * 0.15f
+            gz += (e.values[2] - gz) * 0.15f
+            pitch = VyroMath.pitchFromGravity(gx, gy, gz)
+        } else {
+            SensorManager.getRotationMatrixFromVector(rotMat, e.values)
+            matrix = rotMat.copyOf()
         }
     }
 
