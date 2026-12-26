@@ -21,8 +21,10 @@ class Sensors(context: Context) : SensorEventListener {
         private set
     @Volatile var pitch = 0f
         private set
-    private var gx = 0f
-    private var gy = 0f
+    @Volatile var gx = 0f
+        private set
+    @Volatile var gy = 0f
+        private set
     private var gz = 0f
 
     fun start() {
@@ -36,9 +38,13 @@ class Sensors(context: Context) : SensorEventListener {
 
     override fun onSensorChanged(e: SensorEvent) {
         if (e.sensor.type == Sensor.TYPE_ACCELEROMETER) {
-            gx += (e.values[0] - gx) * 0.15f
-            gy += (e.values[1] - gy) * 0.15f
-            gz += (e.values[2] - gz) * 0.15f
+            // Filtro adaptable: quieto suaviza mucho, en movimiento responde casi al instante
+            val change = kotlin.math.abs(e.values[0] - gx) + kotlin.math.abs(e.values[1] - gy) +
+                kotlin.math.abs(e.values[2] - gz)
+            val k = (0.12f + change * 0.2f).coerceAtMost(0.8f)
+            gx += (e.values[0] - gx) * k
+            gy += (e.values[1] - gy) * k
+            gz += (e.values[2] - gz) * k
             pitch = VyroMath.pitchFromGravity(gx, gy, gz)
         } else {
             SensorManager.getRotationMatrixFromVector(rotMat, e.values)
