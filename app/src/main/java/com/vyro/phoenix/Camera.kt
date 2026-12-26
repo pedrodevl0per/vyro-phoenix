@@ -9,7 +9,6 @@ import android.opengl.GLES20
 import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
-import androidx.camera.core.SurfaceRequest
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -38,7 +37,6 @@ class Camera(private val ctx: Context, private val renderer: Renderer) {
     private fun bind() {
         val p = provider ?: return
 
-        // Textura externa (GL_TEXTURE_EXTERNAL_OES) para la cámara
         val t = IntArray(1)
         GLES20.glGenTextures(1, t, 0)
         textureId = t[0]
@@ -57,10 +55,8 @@ class Camera(private val ctx: Context, private val renderer: Renderer) {
         surface = Surface(surfaceTexture)
 
         val preview = Preview.Builder().build()
-        preview.setSurfaceProvider { request: SurfaceRequest ->
-            request.provideSurface(surface!!, executor) { result ->
-                // Surface liberada
-            }
+        preview.setSurfaceProvider { request ->
+            request.provideSurface(surface!!, executor) { }
         }
 
         p.unbindAll()
