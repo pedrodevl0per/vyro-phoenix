@@ -29,6 +29,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var score: TextView
     private lateinit var msgOverlay: TextView
     private lateinit var overlayContainer: FrameLayout
+    private lateinit var stereoLayer: StereoLayout
     private var failed = false
 
     private val clockFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
@@ -60,29 +61,40 @@ class MainActivity : AppCompatActivity() {
             msgOverlay = findViewById(R.id.msgOverlay)
             overlayContainer = findViewById(R.id.overlayContainer)
 
-            floatingApp = FloatingApp(this)
-            findViewById<Button>(R.id.cfgBtn).setOnClickListener {
-                Ui.showConfig(this, overlayContainer, glView.renderer, getSharedPreferences("vyro", Context.MODE_PRIVATE))
-            }
+            stereoLayer = findViewById(R.id.stereoLayer)
+            floatingApp = FloatingApp(this, glView.renderer) { showMsg(it) }
+            findViewById<Button>(R.id.cfgBtn).setOnClickListener { showConfig() }
 
-            glView.renderer.onDockClick = { idx -> handleDock(idx) }
+            // El renderer avisa desde el hilo de OpenGL: todo pasa al hilo principal
+            glView.renderer.onDockClick = { idx -> runOnUiThread { handleDock(idx) } }
+            glView.renderer.onPanelTap = { x, y -> floatingApp.tap(x, y) }
+            glView.renderer.onPanelSwipe = { x1, y1, x2, y2, ms -> floatingApp.swipe(x1, y1, x2, y2, ms) }
+            glView.renderer.onPanelBack = { floatingApp.back() }
+            glView.renderer.onPanelClose = { runOnUiThread { floatingApp.close() } }
+            glView.renderer.onPanelRecreated = { runOnUiThread { floatingApp.reattach() } }
             glView.renderer.onMessage = { m -> runOnUiThread { showMsg(m) } }
             glView.renderer.onScore = { s -> runOnUiThread { score.text = if (s > 0) "Puntos: $s" else "" } }
 
             val prefs = getSharedPreferences("vyro", Context.MODE_PRIVATE)
             glView.renderer.setFloorY(-prefs.getFloat("camH", 1.5f))
-            glView.renderer.forceFlow = prefs.getBoolean("forceFlow", false)
+            glView.renderer.forceFlow = prefs.getBoolean("camGyro", true)
             glView.renderer.stereoMode = prefs.getBoolean("stereo", false)
+            stereoLayer.stereo = glView.renderer.stereoMode
+            glView.renderer.camExtraDeg = prefs.getInt("camRot", 0)
             glView.renderer.flipX = prefs.getBoolean("flipX", false)   // FIX: false para cámara trasera
             glView.renderer.ipd = prefs.getFloat("ipd", 0.064f)
             glView.renderer.distortionK1 = prefs.getFloat("k1", 0.22f)
             glView.renderer.vignette = prefs.getFloat("vig", 0.35f)
 
-            handTracker = HandTracker(this).also { it.init() }
+            handTracker = HandTracker(this).also {
+                it.detectObjects = prefs.getBoolean("objects", false)
+                it.onStatus = { s -> runOnUiThread { showMsg(s) } }
+            }
             glView.renderer.handTracker = handTracker
 
             sensors = Sensors(this)
             val displayRotation = windowManager.defaultDisplay.rotation
+            glView.renderer.displayDeg = displayRotation * 90
             camera = Camera(this, glView.renderer, handTracker!!, displayRotation)
             glView.renderer.sensorProvider = { sensors }
             glView.renderer.cameraProvider = { camera }
@@ -104,23 +116,42 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val hideMsg = Runnable { msgOverlay.visibility = View.GONE }
+
     private fun showMsg(s: String) {
         msgOverlay.text = s
         msgOverlay.visibility = View.VISIBLE
-        mainHandler.postDelayed({ msgOverlay.visibility = View.GONE }, 2400)
+        mainHandler.removeCallbacks(hideMsg)
+        mainHandler.postDelayed(hideMsg, 3500)
+    }
+
+    private fun showConfig() {
+        val r = glView.renderer
+        Ui.showConfig(
+            this, overlayContainer, r, getSharedPreferences("vyro", Context.MODE_PRIVATE),
+            onStereo = { on ->
+                r.setStereo(on)
+                stereoLayer.stereo = on
+                overlayContainer.post { showConfig() }
+            },
+            onObjects = { handTracker?.detectObjects = it },
+            onReset = { glView.queueEvent { r.resetScan() } },
+            onRecenter = { glView.queueEvent { r.recenter() }; overlayContainer.visibility = View.GONE }
+        )
     }
 
     private fun handleDock(idx: Int) {
+        val r = glView.renderer
         when (idx) {
-            0 -> Ui.showApps(this, overlayContainer) { pkg -> launchFloating(pkg) }
+            0 -> Ui.showApps(this, overlayContainer, r.stereoMode) { pkg -> launchFloating(pkg) }
             1 -> launchFloating("com.google.android.youtube")
             2 -> launchFloating("com.spotify.music")
             3 -> launchFloating("org.wikipedia")
-            4 -> launchFloating("com.sec.android.gallery3d")
-            5 -> Ui.showClock(this, overlayContainer)
-            6 -> Ui.showWhiteboard(this, overlayContainer)
-            7 -> glView.renderer.toggleScan()
-            8 -> glView.renderer.toggleGame()
+            4 -> floatingApp.galleryPackage()?.let { launchFloating(it) } ?: showMsg("No encontré una galería")
+            5 -> Ui.showClock(this, overlayContainer, r.stereoMode)
+            6 -> Ui.showWhiteboard(this, overlayContainer, r.stereoMode)
+            7 -> glView.queueEvent { r.toggleScan() }
+            8 -> glView.queueEvent { r.toggleGame() }
         }
     }
 
@@ -131,18 +162,14 @@ class MainActivity : AppCompatActivity() {
         }
         if (!ShizukuBridge.hasPermission()) {
             showMsg("Aceptá el permiso de Shizuku...")
-            ShizukuBridge.requestPermission {
-                runOnUiThread {
-                    if (!floatingApp.open(pkg)) {
-                        showMsg("No se pudo abrir flotante (revisá permiso superposición)")
-                    }
-                }
-            }
+            ShizukuBridge.requestPermission { runOnUiThread { openPanel(pkg) } }
             return
         }
-        if (!floatingApp.open(pkg)) {
-            showMsg("No se pudo abrir flotante (revisá permiso superposición)")
-        }
+        openPanel(pkg)
+    }
+
+    private fun openPanel(pkg: String) {
+        floatingApp.open(pkg)
     }
 
     override fun onResume() {
@@ -163,7 +190,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        handTracker?.close()
+        if (failed) return
+        camera?.close()
         floatingApp.close()
     }
 
