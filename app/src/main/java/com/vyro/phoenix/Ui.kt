@@ -15,8 +15,6 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 object Ui {
@@ -30,139 +28,98 @@ object Ui {
         }
     }
 
-    fun showConfig(ctx: Context, container: FrameLayout, renderer: Renderer, prefs: android.content.SharedPreferences) {
-        container.removeAllViews()
+    private fun eyeWidth(ctx: Context, stereo: Boolean): Int =
+        ctx.resources.displayMetrics.widthPixels / (if (stereo) 2 else 1)
 
-        val scroll = ScrollView(ctx).apply {
-            background = cardBg(40f)
-            setPadding(30, 30, 30, 30)
-        }
+    /** Tarjeta con contenido que se desliza y botón Cerrar siempre visible. */
+    private fun panel(ctx: Context, container: FrameLayout, stereo: Boolean, content: View) {
+        container.removeAllViews()
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(30, 30, 30, 30)
+            background = cardBg(40f)
+            setPadding(32, 24, 32, 16)
+            isClickable = true
         }
-
-        fun addTitle(s: String) {
-            card.addView(TextView(ctx).apply {
-                text = s; textSize = 24f; setTextColor(Color.WHITE); setPadding(0, 0, 0, 16)
-            })
-        }
-        fun addLabel(s: String) {
-            card.addView(TextView(ctx).apply {
-                text = s; textSize = 15f; setTextColor(0xFFCCCCCC.toInt()); setPadding(0, 12, 0, 4)
-            })
-        }
-
-        addTitle("Configuración")
-
-        addLabel("Altura de cámara: ${String.format(Locale.US, "%.1f", prefs.getFloat("camH", 1.5f))} m")
-        card.addView(SeekBar(ctx).apply {
-            max = 20
-            progress = ((prefs.getFloat("camH", 1.5f) - 0.5f) * 10f).toInt().coerceIn(0, 20)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    val h = 0.5f + p / 10f
-                    renderer.setFloorY(-h)
-                    prefs.edit().putFloat("camH", h).apply()
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
-            })
-        })
-
-        addLabel("IPD: ${String.format(Locale.US, "%.3f", prefs.getFloat("ipd", 0.064f))} m")
-        card.addView(SeekBar(ctx).apply {
-            max = 30
-            progress = ((prefs.getFloat("ipd", 0.064f) - 0.04f) * 1000f).toInt().coerceIn(0, 30)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    val v = 0.04f + p / 1000f
-                    renderer.ipd = v
-                    prefs.edit().putFloat("ipd", v).apply()
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
-            })
-        })
-
-        addLabel("Distorsión lente: ${String.format(Locale.US, "%.2f", prefs.getFloat("k1", 0.22f))}")
-        card.addView(SeekBar(ctx).apply {
-            max = 50
-            progress = (prefs.getFloat("k1", 0.22f) * 100f).toInt().coerceIn(0, 50)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    val v = p / 100f
-                    renderer.distortionK1 = v
-                    prefs.edit().putFloat("k1", v).apply()
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
-            })
-        })
-
-        addLabel("Viñeta: ${String.format(Locale.US, "%.2f", prefs.getFloat("vig", 0.35f))}")
-        card.addView(SeekBar(ctx).apply {
-            max = 50
-            progress = (prefs.getFloat("vig", 0.35f) * 100f).toInt().coerceIn(0, 50)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    val v = p / 100f
-                    renderer.vignette = v
-                    prefs.edit().putFloat("vig", v).apply()
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
-            })
-        })
-
-        card.addView(CheckBox(ctx).apply {
-            text = "Modo visor VR (estéreo + distorsión)"
-            setTextColor(Color.WHITE)
-            isChecked = prefs.getBoolean("stereo", false)
-            setOnCheckedChangeListener { _, c ->
-                renderer.setStereo(c)
-                prefs.edit().putBoolean("stereo", c).apply()
-            }
-        })
-        card.addView(CheckBox(ctx).apply {
-            text = "Espejo horizontal de cámara"
-            setTextColor(Color.WHITE)
-            isChecked = prefs.getBoolean("flipX", false)
-            setOnCheckedChangeListener { _, c ->
-                renderer.flipX = c
-                prefs.edit().putBoolean("flipX", c).apply()
-            }
-        })
-        card.addView(CheckBox(ctx).apply {
-            text = "Forzar flujo óptico (sin giroscopio)"
-            setTextColor(Color.WHITE)
-            isChecked = prefs.getBoolean("forceFlow", false)
-            setOnCheckedChangeListener { _, c ->
-                renderer.forceFlow = c
-                prefs.edit().putBoolean("forceFlow", c).apply()
-            }
-        })
-
-        card.addView(Button(ctx).apply {
-            text = "Reiniciar escaneo"
-            setOnClickListener { renderer.resetScan() }
-        })
+        val scroll = ScrollView(ctx).apply { addView(content) }
+        card.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         card.addView(Button(ctx).apply {
             text = "Cerrar"
             setOnClickListener { container.visibility = View.GONE }
         })
-
-        scroll.addView(card)
         val lp = FrameLayout.LayoutParams(
-            (ctx.resources.displayMetrics.widthPixels * 0.55f).toInt(),
-            (ctx.resources.displayMetrics.heightPixels * 0.85f).toInt(),
-            Gravity.CENTER
+            (eyeWidth(ctx, stereo) * 0.85f).toInt(), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER
         )
-        container.addView(scroll, lp)
+        lp.topMargin = 24; lp.bottomMargin = 24
+        container.addView(card, lp)
         container.visibility = View.VISIBLE
     }
 
-    fun showApps(ctx: Context, container: FrameLayout, onLaunch: (String) -> Unit) {
+    fun showConfig(
+        ctx: Context, container: FrameLayout, renderer: Renderer, prefs: android.content.SharedPreferences,
+        onStereo: (Boolean) -> Unit, onObjects: (Boolean) -> Unit, onReset: () -> Unit, onRecenter: () -> Unit
+    ) {
+        val card = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+
+        fun label(s: String, size: Float = 15f) = TextView(ctx).apply {
+            text = s; textSize = size; setTextColor(Color.WHITE); setPadding(0, 12, 0, 4)
+        }.also { card.addView(it) }
+
+        fun slider(name: String, key: String, def: Float, min: Float, step: Float, count: Int, fmt: String, apply: (Float) -> Unit) {
+            val current = prefs.getFloat(key, def)
+            val title = label("$name: ${String.format(Locale.US, fmt, current)}")
+            card.addView(SeekBar(ctx).apply {
+                max = count
+                progress = Math.round((current - min) / step).coerceIn(0, count)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                        val v = min + p * step
+                        title.text = "$name: ${String.format(Locale.US, fmt, v)}"
+                        apply(v)
+                        prefs.edit().putFloat(key, v).apply()
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+                })
+            })
+        }
+
+        fun check(name: String, key: String, apply: (Boolean) -> Unit, def: Boolean = false) {
+            card.addView(CheckBox(ctx).apply {
+                text = name
+                setTextColor(Color.WHITE)
+                isChecked = prefs.getBoolean(key, def)
+                setOnCheckedChangeListener { _, c ->
+                    prefs.edit().putBoolean(key, c).apply()
+                    apply(c)
+                }
+            })
+        }
+
+        fun button(name: String, action: () -> Unit) {
+            card.addView(Button(ctx).apply { text = name; setOnClickListener { action() } })
+        }
+
+        label("Configuración", 24f)
+        button("Recentrar vista", onRecenter)
+        check("Modo visor VR (estéreo + distorsión)", "stereo", onStereo)
+        slider("Altura de cámara (m)", "camH", 1.5f, 0.5f, 0.1f, 20, "%.1f") { renderer.setFloorY(-it) }
+        slider("IPD (m)", "ipd", 0.064f, 0.04f, 0.001f, 30, "%.3f") { renderer.ipd = it }
+        slider("Distorsión lente", "k1", 0.22f, 0f, 0.01f, 50, "%.2f") { renderer.distortionK1 = it }
+        slider("Viñeta", "vig", 0.35f, 0f, 0.01f, 50, "%.2f") { renderer.vignette = it }
+        check("Espejo horizontal de cámara", "flipX", { renderer.flipX = it })
+        button("Girar imagen de cámara 90°") {
+            val deg = (renderer.camExtraDeg + 90) % 360
+            renderer.camExtraDeg = deg
+            prefs.edit().putInt("camRot", deg).apply()
+        }
+        check("Giroscopio por cámara", "camGyro", { renderer.forceFlow = it; renderer.recenter() }, true)
+        check("Juego: detectar objetos reales (experimental)", "objects", onObjects)
+        button("Reiniciar escaneo", onReset)
+
+        panel(ctx, container, renderer.stereoMode, card)
+    }
+
+    fun showApps(ctx: Context, container: FrameLayout, stereo: Boolean, onLaunch: (String) -> Unit) {
         container.removeAllViews()
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -170,7 +127,7 @@ object Ui {
             setPadding(48, 40, 48, 40)
         }
         card.addView(TextView(ctx).apply {
-            text = "Apps (flotante con Shizuku)"; textSize = 22f; setTextColor(Color.WHITE); setPadding(0,0,0,16)
+            text = "Apps (ventana flotante)"; textSize = 22f; setTextColor(Color.WHITE); setPadding(0,0,0,16)
         })
 
         val pm = ctx.packageManager
@@ -181,14 +138,14 @@ object Ui {
             .sortedBy { it.first.lowercase() }
 
         val rv = RecyclerView(ctx).apply {
-            layoutManager = GridLayoutManager(ctx, 4)
+            layoutManager = GridLayoutManager(ctx, if (stereo) 3 else 4)
             adapter = AppsAdapter(list) { pkg ->
                 container.visibility = View.GONE
                 onLaunch(pkg)
             }
         }
         card.addView(rv, LinearLayout.LayoutParams(
-            (ctx.resources.displayMetrics.widthPixels * 0.55f).toInt(),
+            (eyeWidth(ctx, stereo) * 0.75f).toInt(),
             (ctx.resources.displayMetrics.heightPixels * 0.55f).toInt()
         ))
 
@@ -243,55 +200,53 @@ object Ui {
         override fun getItemCount(): Int = items.size
     }
 
-    fun showClock(ctx: Context, container: FrameLayout) {
-        container.removeAllViews()
-        val root = LinearLayout(ctx).apply {
+    fun showClock(ctx: Context, container: FrameLayout, stereo: Boolean) {
+        val content = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            background = cardBg(40f)
-            setPadding(60, 40, 60, 40)
         }
-        val tv = TextView(ctx).apply {
-            textSize = 64f
+        fun clock(format: String, size: Float) = android.widget.TextClock(ctx).apply {
+            format24Hour = format
+            format12Hour = format
+            textSize = size
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-        }
-        val fmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-        val h = android.os.Handler(android.os.Looper.getMainLooper())
-        val r = object : Runnable {
-            override fun run() { tv.text = fmt.format(Date()); h.postDelayed(this, 1000) }
-        }
-        h.post(r)
-        root.addView(tv)
-        root.addView(Button(ctx).apply {
-            text = "Cerrar"
-            setOnClickListener { container.visibility = View.GONE }
-        })
-        container.addView(root, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER
-        ))
-        container.visibility = View.VISIBLE
+        }.also { content.addView(it) }
+        clock("HH:mm:ss", if (stereo) 40f else 64f)
+        clock("EEEE d 'de' MMMM", 18f)
+        panel(ctx, container, stereo, content)
     }
 
-    fun showWhiteboard(ctx: Context, container: FrameLayout) {
+    fun showWhiteboard(ctx: Context, container: FrameLayout, stereo: Boolean) {
         container.removeAllViews()
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBg(30f)
             setPadding(20, 20, 20, 20)
+            isClickable = true
         }
         val wb = WhiteboardView(ctx)
-        root.addView(wb, LinearLayout.LayoutParams(
-            (ctx.resources.displayMetrics.widthPixels * 0.75f).toInt(),
-            (ctx.resources.displayMetrics.heightPixels * 0.6f).toInt()
-        ))
-        root.addView(Button(ctx).apply {
-            text = "Cerrar"
-            setOnClickListener { container.visibility = View.GONE }
-        })
-        container.addView(root, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER
-        ))
+        val tools = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        fun tool(name: String, color: Int, action: () -> Unit) {
+            tools.addView(Button(ctx).apply {
+                text = name
+                setTextColor(color)
+                minWidth = 0; minimumWidth = 0
+                setBackgroundColor(0xFF2A2A44.toInt())
+                setOnClickListener { action() }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        for (c in listOf(Color.WHITE, Color.RED, Color.GREEN, Color.CYAN, Color.YELLOW)) tool("●", c) { wb.setColor(c) }
+        tool("Goma", Color.WHITE) { wb.eraser() }
+        tool("Borrar", Color.WHITE) { wb.clear() }
+        tool("Cerrar", Color.WHITE) { container.visibility = View.GONE }
+        root.addView(tools)
+        root.addView(wb, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        val lp = FrameLayout.LayoutParams(
+            (eyeWidth(ctx, stereo) * 0.9f).toInt(), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER
+        )
+        lp.topMargin = 40; lp.bottomMargin = 40
+        container.addView(root, lp)
         container.visibility = View.VISIBLE
     }
 }
