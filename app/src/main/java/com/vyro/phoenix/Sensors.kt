@@ -5,6 +5,9 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.sqrt
 
 class Sensors(context: Context) : SensorEventListener {
 
@@ -22,6 +25,10 @@ class Sensors(context: Context) : SensorEventListener {
     @Volatile var gravY = 0f
     @Volatile var gravZ = 1f
     @Volatile var hasGyro = false
+
+    // Flujo óptico por cámara (para A16 sin giroscopio)
+    private val flowYaw = 0f
+    private val flowPitch = 0f
 
     fun start() {
         hasGyro = rot != null
@@ -46,6 +53,15 @@ class Sensors(context: Context) : SensorEventListener {
                 gravX = e.values[0]
                 gravY = e.values[1]
                 gravZ = e.values[2]
+                if (!hasGyro) {
+                    val norm = sqrt(gravX * gravX + gravY * gravY + gravZ * gravZ)
+                    if (norm > 0.1f) {
+                        val accPitch = Math.toDegrees(
+                            atan2(gravY.toDouble(), sqrt((gravX * gravX + gravZ * gravZ).toDouble()))
+                        ).toFloat()
+                        pitch = pitch * 0.8f + accPitch * 0.2f
+                    }
+                }
             }
         }
     }
