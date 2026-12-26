@@ -48,4 +48,16 @@
             android:textColor="#FFFFFF"/>
 
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/msgOverlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="100dp"
+        android:background="#CC1A1A2E"
+        android:padding="10dp"
+        android:textColor="#FFFFFF"
+        android:textSize="16sp"
+        android:visibility="gone"/>
 </FrameLayout>
