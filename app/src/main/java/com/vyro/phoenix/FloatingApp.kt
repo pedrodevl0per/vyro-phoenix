@@ -37,26 +37,26 @@ class FloatingApp(private val activity: Activity) {
         }
     }
 
-    fun open(pkg: String) {
+    /** Devuelve true si logró crear la ventana flotante. */
+    fun open(pkg: String): Boolean {
         if (!canDrawOverlay()) {
             if (ShizukuBridge.hasPermission()) {
                 ShizukuBridge.run("appops", "set", activity.packageName, "SYSTEM_ALERT_WINDOW", "allow")
             }
             if (!canDrawOverlay()) {
                 requestOverlayPermission()
-                return
+                return false
             }
         }
         close()
-        val intent = activity.packageManager.getLaunchIntentForPackage(pkg) ?: return
-        val comp = intent.component ?: return
+        val intent = activity.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        val comp = intent.component ?: return false
 
         val container = FrameLayout(activity)
         val tv = TextureView(activity)
         textureView = tv
         container.addView(tv, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ))
         val closeBtn = ImageButton(activity).apply {
             setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
@@ -70,7 +70,8 @@ class FloatingApp(private val activity: Activity) {
                 val W = 960; val H = 540
                 st.setDefaultBufferSize(W, H)
                 val dm = activity.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-                display = dm.createVirtualDisplay("vyro_float", W, H, 240, Surface(st), 2 or 8 or 256)
+                surface = Surface(st)
+                display = dm.createVirtualDisplay("vyro_float", W, H, 240, surface, 2 or 8 or 256)
                 run("am", "start", "--display", id(), "-f", "0x18000000", "-n", comp.flattenToString())
             }
             override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
@@ -101,7 +102,12 @@ class FloatingApp(private val activity: Activity) {
         }
 
         overlayView = container
-        wm.addView(container, p)
+        try {
+            wm.addView(container, p)
+        } catch (_: Exception) {
+            return false
+        }
+        return true
     }
 
     private fun id(): String = display?.display?.displayId?.toString() ?: "0"
@@ -112,7 +118,7 @@ class FloatingApp(private val activity: Activity) {
         textureView = null
         try { display?.release() } catch (_: Exception) {}
         display = null
-        surface?.release()
+        try { surface?.release() } catch (_: Exception) {}
         surface = null
     }
 
