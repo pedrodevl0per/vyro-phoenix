@@ -49,8 +49,6 @@ class Renderer : GLSurfaceView.Renderer {
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0.02f, 0.03f, 0.09f, 1f)
-
-        // Shader para textura externa (cámara)
         prog = buildProgram(
             """
             attribute vec2 aPos;
@@ -77,7 +75,6 @@ class Renderer : GLSurfaceView.Renderer {
         uMvp = GLES20.glGetUniformLocation(prog, "uMvp")
         uTex = GLES20.glGetUniformLocation(prog, "uTex")
 
-        // Textura dummy (por si la cámara no está lista)
         val px = ByteBuffer.allocateDirect(4 * 4).order(ByteOrder.nativeOrder())
         px.put(byteArrayOf(0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255))
         px.position(0)
@@ -107,7 +104,6 @@ class Renderer : GLSurfaceView.Renderer {
 
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
-        // Para la cámara: sin rotar (se ve derecho). El mundo 3D se agrega después.
         Matrix.setIdentityM(model, 0)
         Matrix.multiplyMM(mvp, 0, proj, 0, model, 0)
 
@@ -133,9 +129,7 @@ class Renderer : GLSurfaceView.Renderer {
         GLES20.glDisableVertexAttribArray(aUv)
     }
 
-    fun onTouch(e: MotionEvent) {
-        // El giroscopio maneja la vista. Toques se usan para HUD/ventanas más adelante.
-    }
+    fun onTouch(e: MotionEvent) {}
 
     private fun buildProgram(vs: String, fs: String): Int {
         val v = compile(GLES20.GL_VERTEX_SHADER, vs)
