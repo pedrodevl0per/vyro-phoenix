@@ -29,6 +29,8 @@ class Camera(
     private var started = false
 
     private var lastLuma: ByteArray? = null
+    private var lastLumaW = 0
+    private var lastLumaH = 0
     private var flowYaw = 0f
     private var flowPitch = 0f
     private var hasFlow = false
@@ -62,9 +64,8 @@ class Camera(
         try { surface?.release() } catch (_: Exception) {}
         surface = Surface(st)
 
-        val preview = Preview.Builder()
-            .setTargetRotation(displayRotation)
-            .build()
+        // Preview SIN targetRotation (FIX: cámara acostada por doble rotación)
+        val preview = Preview.Builder().build()
         preview.setSurfaceProvider(executor) { request ->
             val s = surface
             if (s != null && s.isValid) request.provideSurface(s, executor) { }
@@ -85,7 +86,7 @@ class Camera(
             p.unbindAll()
             p.bindToLifecycle(ctx as LifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
             started = true
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             try {
                 p.unbindAll()
                 p.bindToLifecycle(ctx as LifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
@@ -111,34 +112,41 @@ class Camera(
             }
 
             val prev = lastLuma
+            val prevW = lastLumaW
+            val prevH = lastLumaH
             lastLuma = luma
+            lastLumaW = w; lastLumaH = h
 
-            if (prev != null && prev.size == luma.size) {
-                var dxSum = 0f; var dySum = 0f; var count = 0
-                val step = 8
-                for (y in h / 4 until h * 3 / 4 step step) {
-                    for (x in w / 4 until w * 3 / 4 step step) {
-                        if (x + step >= w || y + step >= h) continue
-                        var bestX = 0; var bestY = 0; var bestDiff = Int.MAX_VALUE
-                        for (sy in -4..4) for (sx in -4..4) {
-                            val px = x + sx; val py = y + sy
-                            if (px < 0 || py < 0 || px + step >= w || py + step >= h) continue
-                            var diff = 0
-                            for (by in 0 until step step 4) for (bx in 0 until step step 4) {
-                                diff += abs(luma[(y + by) * w + (x + bx)].toInt() - prev[(py + by) * w + (px + bx)].toInt())
-                            }
-                            if (diff < bestDiff) { bestDiff = diff; bestX = sx; bestY = sy }
+            if (prev == null || prevW != w || prevH != h) return
+
+            // FIX: rango de búsqueda ±20 px (antes ±4)
+            var dxSum = 0f; var dySum = 0f; var count = 0
+            val step = 12
+            val search = 20
+
+            for (y in h / 4 until h * 3 / 4 step step) {
+                for (x in w / 4 until w * 3 / 4 step step) {
+                    if (x + step >= w || y + step >= h) continue
+                    var bestX = 0; var bestY = 0; var bestDiff = Int.MAX_VALUE
+                    for (sy in -search..search) for (sx in -search..search) {
+                        val px = x + sx; val py = y + sy
+                        if (px < 0 || py < 0 || px + step >= w || py + step >= h) continue
+                        var diff = 0
+                        for (by in 0 until step step 4) for (bx in 0 until step step 4) {
+                            diff += abs(luma[(y + by) * w + (x + bx)].toInt() - prev[(py + by) * w + (px + bx)].toInt())
                         }
-                        dxSum += bestX; dySum += bestY; count++
+                        if (diff < bestDiff) { bestDiff = diff; bestX = sx; bestY = sy }
                     }
+                    dxSum += bestX; dySum += bestY; count++
                 }
-                if (count > 5) {
-                    val dx = dxSum / count; val dy = dySum / count
-                    flowYaw -= dx * 0.10f
-                    flowPitch -= dy * 0.10f
-                    flowPitch = flowPitch.coerceIn(-80f, 80f)
-                    hasFlow = true
-                }
+            }
+            if (count > 5) {
+                val dx = dxSum / count; val dy = dySum / count
+                // Suavizado exponencial para que no tiemble
+                flowYaw = flowYaw * 0.8f + (-dx * 0.10f) * 0.2f
+                flowPitch = flowPitch * 0.8f + (-dy * 0.10f) * 0.2f
+                flowPitch = flowPitch.coerceIn(-80f, 80f)
+                hasFlow = true
             }
         } catch (_: Exception) {}
     }
