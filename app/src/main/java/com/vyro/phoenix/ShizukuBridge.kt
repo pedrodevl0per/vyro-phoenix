@@ -40,9 +40,7 @@ object ShizukuBridge {
         }
         if (!binderAlive()) return
         pending = onGranted
-        try {
-            Shizuku.requestPermission(100)
-        } catch (_: Throwable) {}
+        try { Shizuku.requestPermission(100) } catch (_: Throwable) {}
     }
 
     fun run(vararg cmd: String): String? {
