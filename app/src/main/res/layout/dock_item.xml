@@ -22,4 +22,5 @@
         android:textSize="10sp"
         android:textColor="#CCFFFFFF"
         android:maxLines="1"/>
+
 </LinearLayout>
