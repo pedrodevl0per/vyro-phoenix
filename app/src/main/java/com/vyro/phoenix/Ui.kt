@@ -31,6 +31,15 @@ object Ui {
     private fun eyeWidth(ctx: Context, stereo: Boolean): Int =
         ctx.resources.displayMetrics.widthPixels / (if (stereo) 2 else 1)
 
+    private fun style(v: View) {
+        if (v is Button && v !is CheckBox) {
+            v.background = cardBg(48f, 0xFF27407A.toInt())
+            v.setTextColor(Color.WHITE)
+            v.isAllCaps = false
+            (v.layoutParams as? LinearLayout.LayoutParams)?.topMargin = 12
+        } else if (v is ViewGroup) for (i in 0 until v.childCount) style(v.getChildAt(i))
+    }
+
     /** Tarjeta con contenido que se desliza y botón Cerrar siempre visible. */
     private fun panel(ctx: Context, container: FrameLayout, stereo: Boolean, content: View) {
         container.removeAllViews()
@@ -40,11 +49,13 @@ object Ui {
             setPadding(32, 24, 32, 16)
             isClickable = true
         }
+        style(content)
         val scroll = ScrollView(ctx).apply { addView(content) }
         card.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         card.addView(Button(ctx).apply {
             text = "Cerrar"
             setOnClickListener { container.visibility = View.GONE }
+            style(this)
         })
         val lp = FrameLayout.LayoutParams(
             (eyeWidth(ctx, stereo) * 0.85f).toInt(), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER
@@ -113,6 +124,7 @@ object Ui {
             prefs.edit().putInt("camRot", deg).apply()
         }
         check("Giroscopio por cámara", "camGyro", { renderer.forceFlow = it; renderer.recenter() }, true)
+        slider("Sensibilidad giro cámara", "gyroGain", 1f, 0.5f, 0.05f, 20, "%.2f") { renderer.camGain = it }
         check("Juego: detectar objetos reales (experimental)", "objects", onObjects)
         button("Reiniciar escaneo", onReset)
 
