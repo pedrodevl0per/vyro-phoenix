@@ -5,15 +5,36 @@ import rikka.shizuku.Shizuku
 
 object ShizukuBridge {
 
+    private var pendingAction: (() -> Unit)? = null
+    private var listenerAdded = false
+
     fun check(): String {
         return try {
             if (!Shizuku.pingBinder()) "Shizuku no está iniciado"
-            else if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-                Shizuku.requestPermission(1)
+            else if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED)
                 "Aceptá el permiso de Shizuku"
-            } else ""
+            else ""
         } catch (e: Exception) {
             "Shizuku: ${e.message}"
+        }
+    }
+
+    fun requestPermissionAndRun(onGranted: () -> Unit) {
+        val state = check()
+        if (state.isEmpty()) {
+            onGranted()
+        } else if (state.contains("Aceptá")) {
+            pendingAction = onGranted
+            if (!listenerAdded) {
+                Shizuku.addRequestPermissionResultListener { _, grantResult ->
+                    if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                        pendingAction?.invoke()
+                    }
+                    pendingAction = null
+                }
+                listenerAdded = true
+            }
+            Shizuku.requestPermission(1)
         }
     }
 
