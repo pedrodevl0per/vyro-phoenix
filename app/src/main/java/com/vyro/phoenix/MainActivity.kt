@@ -2,20 +2,13 @@ package com.vyro.phoenix
 
 import android.Manifest
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.net.Uri
 import android.os.Bundle
-import android.provider.MediaStore
-import android.view.Gravity
+import android.view.Surface
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -31,13 +24,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var glView: GLView
     private var sensors: Sensors? = null
     private var camera: Camera? = null
-    private lateinit var pantalla: Pantalla
+    private var handTracker: HandTracker? = null
+    private lateinit var floatingApp: FloatingApp
     private lateinit var clock: TextView
     private lateinit var score: TextView
     private lateinit var msgOverlay: TextView
     private lateinit var overlayContainer: FrameLayout
     private var failed = false
-    private var pendingPkg: String? = null
 
     private val clockFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -68,8 +61,10 @@ class MainActivity : AppCompatActivity() {
             msgOverlay = findViewById(R.id.msgOverlay)
             overlayContainer = findViewById(R.id.overlayContainer)
 
-            pantalla = Pantalla(this, root)
-            findViewById<Button>(R.id.cfgBtn).setOnClickListener { openCfg() }
+            floatingApp = FloatingApp(this)
+            findViewById<Button>(R.id.cfgBtn).setOnClickListener {
+                Ui.showConfig(this, overlayContainer, glView.renderer, getSharedPreferences("vyro", Context.MODE_PRIVATE))
+            }
 
             glView.renderer.onDockClick = { idx -> handleDock(idx) }
             glView.renderer.onMessage = { m -> runOnUiThread { showMsg(m) } }
@@ -80,9 +75,17 @@ class MainActivity : AppCompatActivity() {
             glView.renderer.setFloorY(-camH)
             glView.renderer.forceFlow = prefs.getBoolean("forceFlow", false)
             glView.renderer.stereoMode = prefs.getBoolean("stereo", false)
+            glView.renderer.flipX = prefs.getBoolean("flipX", true)
+            glView.renderer.ipd = prefs.getFloat("ipd", 0.064f)
+            glView.renderer.distortionK1 = prefs.getFloat("k1", 0.22f)
+            glView.renderer.vignette = prefs.getFloat("vig", 0.35f)
+
+            handTracker = HandTracker(this).also { it.init() }
+            glView.renderer.handTracker = handTracker
 
             sensors = Sensors(this)
-            camera = Camera(this, glView.renderer)
+            val displayRotation = windowManager.defaultDisplay.rotation
+            camera = Camera(this, glView.renderer, handTracker!!, displayRotation)
             glView.renderer.sensorProvider = { sensors }
             glView.renderer.cameraProvider = { camera }
 
@@ -96,7 +99,7 @@ class MainActivity : AppCompatActivity() {
             failed = true
             val tv = TextView(this)
             tv.text = "ERROR AL INICIAR:\n${t.javaClass.simpleName}\n${t.message}"
-            tv.setTextColor(Color.WHITE)
+            tv.setTextColor(0xFFFFFFFF.toInt())
             tv.setBackgroundColor(0xFF500000.toInt())
             tv.setPadding(32, 32, 32, 32)
             setContentView(tv)
@@ -111,178 +114,32 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleDock(idx: Int) {
         when (idx) {
-            0 -> showApps()
-            1 -> openUrlOrApp("com.google.android.youtube", "https://m.youtube.com")
-            2 -> openUrlOrApp("com.spotify.music", "https://open.spotify.com")
-            3 -> openUrlOrApp("org.wikipedia", "https://es.m.wikipedia.org")
-            4 -> openGallery()
-            5 -> showClockOverlay()
-            6 -> showWhiteboardOverlay()
+            0 -> Ui.showApps(this, overlayContainer) { pkg -> launchFloating(pkg) }
+            1 -> launchFloating("com.google.android.youtube")
+            2 -> launchFloating("com.spotify.music")
+            3 -> launchFloating("org.wikipedia")
+            4 -> launchFloating("com.sec.android.gallery3d")
+            5 -> Ui.showClock(this, overlayContainer)
+            6 -> Ui.showWhiteboard(this, overlayContainer)
             7 -> glView.renderer.toggleScan()
             8 -> glView.renderer.toggleGame()
         }
     }
 
-    private fun launchApp(pkg: String) {
+    private fun launchFloating(pkg: String) {
         if (!ShizukuBridge.binderAlive()) {
-            showMsg("Shizuku no está iniciado. Iniciá Shizuku y volvé.")
-            launchNormal(pkg)
+            showMsg("Shizuku no está iniciado")
             return
         }
         if (!ShizukuBridge.hasPermission()) {
-            pendingPkg = pkg
             showMsg("Aceptá el permiso de Shizuku...")
             ShizukuBridge.requestPermission {
-                val p = pendingPkg
-                pendingPkg = null
-                if (p != null) runOnUiThread { pantalla.open(p) }
+                runOnUiThread { floatingApp.open(pkg) }
             }
             return
         }
-        pantalla.open(pkg)
+        floatingApp.open(pkg)
         showMsg("Abriendo flotante")
-    }
-
-    private fun launchNormal(pkg: String) {
-        try {
-            val i = packageManager.getLaunchIntentForPackage(pkg)
-            if (i != null) startActivity(i) else showMsg("No se pudo abrir")
-        } catch (_: Exception) {}
-    }
-
-    private fun openUrlOrApp(pkg: String, url: String) {
-        try {
-            val i = packageManager.getLaunchIntentForPackage(pkg)
-            if (i != null) startActivity(i)
-            else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        } catch (_: Exception) {}
-    }
-
-    private fun openGallery() {
-        try { startActivity(Intent(Intent.ACTION_VIEW, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)) }
-        catch (_: Exception) { showMsg("No se pudo abrir galería") }
-    }
-
-    private fun showOverlay(title: String, content: View) {
-        overlayContainer.removeAllViews()
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#EE14142A"))
-            setPadding(40, 32, 40, 32)
-        }
-        val tvTitle = TextView(this).apply {
-            text = title; textSize = 22f; setTextColor(Color.WHITE); setPadding(0, 0, 0, 20)
-        }
-        val close = Button(this).apply {
-            text = "Cerrar"
-            setOnClickListener { overlayContainer.visibility = View.GONE }
-        }
-        card.addView(tvTitle)
-        card.addView(content)
-        card.addView(close)
-        val lp = FrameLayout.LayoutParams(
-            (resources.displayMetrics.widthPixels * 0.7f).toInt(),
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.CENTER
-        )
-        overlayContainer.addView(card, lp)
-        overlayContainer.visibility = View.VISIBLE
-    }
-
-    private fun showApps() {
-        val pm = packageManager
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val list = pm.queryIntentActivities(intent, 0)
-            .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
-            .distinctBy { it.second }
-            .sortedBy { it.first.lowercase() }
-
-        val ll = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        var count = 0
-        for ((label, pkg) in list) {
-            if (count >= 12) break
-            val b = Button(this).apply {
-                text = label
-                setOnClickListener {
-                    overlayContainer.visibility = View.GONE
-                    launchApp(pkg)
-                }
-            }
-            ll.addView(b)
-            count++
-        }
-        showOverlay("Apps (Shizuku flotante)", ll)
-    }
-
-    private fun showClockOverlay() {
-        val tv = TextView(this).apply {
-            textSize = 48f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-            val fmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-            val r = object : Runnable {
-                override fun run() { text = fmt.format(Date()); mainHandler.postDelayed(this, 1000) }
-            }
-            mainHandler.post(r)
-        }
-        showOverlay("Reloj", tv)
-    }
-
-    private fun showWhiteboardOverlay() {
-        val wb = WhiteboardView(this)
-        showOverlay("Pizarra", wb)
-    }
-
-    private fun openCfg() {
-        val prefs = getSharedPreferences("vyro", Context.MODE_PRIVATE)
-        val ll = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
-        val lbl = TextView(this).apply { text = "Altura de cámara (m)"; setTextColor(Color.WHITE) }
-        val seek = SeekBar(this).apply {
-            max = 20
-            progress = ((prefs.getFloat("camH", 1.5f) - 0.5f) * 10f).toInt().coerceIn(0, 20)
-        }
-        val value = TextView(this).apply {
-            text = String.format(Locale.US, "%.1f m", 0.5f + seek.progress / 10f)
-            setTextColor(Color.WHITE)
-        }
-        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                val h = 0.5f + p / 10f
-                value.text = String.format(Locale.US, "%.1f m", h)
-                glView.renderer.setFloorY(-h)
-                prefs.edit().putFloat("camH", h).apply()
-            }
-            override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
-        })
-
-        val cbFlow = CheckBox(this).apply {
-            text = "Forzar flujo óptico (sin giroscopio)"
-            setTextColor(Color.WHITE)
-            isChecked = prefs.getBoolean("forceFlow", false)
-            setOnCheckedChangeListener { _, c ->
-                glView.renderer.forceFlow = c
-                prefs.edit().putBoolean("forceFlow", c).apply()
-            }
-        }
-
-        val cbStereo = CheckBox(this).apply {
-            text = "Modo visor VR (estéreo + distorsión)"
-            setTextColor(Color.WHITE)
-            isChecked = prefs.getBoolean("stereo", false)
-            setOnCheckedChangeListener { _, c ->
-                glView.renderer.setStereo(c)
-                prefs.edit().putBoolean("stereo", c).apply()
-            }
-        }
-
-        val reset = Button(this).apply {
-            text = "Reiniciar escaneo"
-            setOnClickListener { glView.renderer.resetScan(); showMsg("Escaneo reiniciado") }
-        }
-
-        ll.addView(lbl); ll.addView(seek); ll.addView(value)
-        ll.addView(cbFlow); ll.addView(cbStereo); ll.addView(reset)
-        showOverlay("Configuración", ll)
     }
 
     override fun onResume() {
@@ -301,11 +158,15 @@ class MainActivity : AppCompatActivity() {
         glView.onPause()
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        handTracker?.close()
+        floatingApp.close()
+    }
+
     override fun onBackPressed() {
         if (overlayContainer.visibility == View.VISIBLE) {
             overlayContainer.visibility = View.GONE
-        } else if (::pantalla.isInitialized && pantalla.isOpen()) {
-            pantalla.close()
         } else {
             super.onBackPressed()
         }
