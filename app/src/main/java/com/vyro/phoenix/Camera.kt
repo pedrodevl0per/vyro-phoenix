@@ -39,11 +39,8 @@ class Camera(private val ctx: Context, private val renderer: Renderer) {
         if (ActivityCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA)
             != PackageManager.PERMISSION_GRANTED) return
 
-        if (renderer.surfaceTexture != null) {
-            bindAsync()
-        } else {
-            renderer.onSurfaceReady = { bindAsync() }
-        }
+        if (renderer.surfaceTexture != null) bindAsync()
+        else renderer.onSurfaceReady = { bindAsync() }
     }
 
     private fun bindAsync() {
@@ -86,14 +83,11 @@ class Camera(private val ctx: Context, private val renderer: Renderer) {
             )
             started = true
         } catch (e: Exception) {
-            android.util.Log.e("VYRO", "Camera bind failed: ${e.message}")
             try {
                 p.unbindAll()
                 p.bindToLifecycle(ctx as LifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
                 started = true
-            } catch (e2: Exception) {
-                android.util.Log.e("VYRO", "Camera preview only failed: ${e2.message}")
-            }
+            } catch (_: Exception) {}
         }
     }
 
@@ -111,9 +105,7 @@ class Camera(private val ctx: Context, private val renderer: Renderer) {
             var idx = 0
             for (y in 0 until h) {
                 val base = y * rowStride
-                for (x in 0 until w) {
-                    luma[idx++] = buffer.get(base + x * pixelStride)
-                }
+                for (x in 0 until w) luma[idx++] = buffer.get(base + x * pixelStride)
             }
 
             val prev = lastLuma
@@ -124,40 +116,22 @@ class Camera(private val ctx: Context, private val renderer: Renderer) {
                 var dySum = 0f
                 var count = 0
                 val step = 8
-
                 for (y in h / 4 until h * 3 / 4 step step) {
                     for (x in w / 4 until w * 3 / 4 step step) {
                         if (x + step >= w || y + step >= h) continue
-                        var bestX = 0
-                        var bestY = 0
-                        var bestDiff = Int.MAX_VALUE
-
-                        for (sy in -4..4) {
-                            for (sx in -4..4) {
-                                val px = x + sx
-                                val py = y + sy
-                                if (px < 0 || py < 0 || px + step >= w || py + step >= h) continue
-                                var diff = 0
-                                for (by in 0 until step step 4) {
-                                    for (bx in 0 until step step 4) {
-                                        val a = luma[(y + by) * w + (x + bx)].toInt()
-                                        val b = prev[(py + by) * w + (px + bx)].toInt()
-                                        diff += abs(a - b)
-                                    }
-                                }
-                                if (diff < bestDiff) {
-                                    bestDiff = diff
-                                    bestX = sx
-                                    bestY = sy
-                                }
+                        var bestX = 0; var bestY = 0; var bestDiff = Int.MAX_VALUE
+                        for (sy in -4..4) for (sx in -4..4) {
+                            val px = x + sx; val py = y + sy
+                            if (px < 0 || py < 0 || px + step >= w || py + step >= h) continue
+                            var diff = 0
+                            for (by in 0 until step step 4) for (bx in 0 until step step 4) {
+                                diff += abs(luma[(y + by) * w + (x + bx)].toInt() - prev[(py + by) * w + (px + bx)].toInt())
                             }
+                            if (diff < bestDiff) { bestDiff = diff; bestX = sx; bestY = sy }
                         }
-                        dxSum += bestX
-                        dySum += bestY
-                        count++
+                        dxSum += bestX; dySum += bestY; count++
                     }
                 }
-
                 if (count > 5) {
                     val dx = dxSum / count
                     val dy = dySum / count
