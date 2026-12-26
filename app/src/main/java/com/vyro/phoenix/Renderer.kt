@@ -499,4 +499,226 @@ class Renderer : GLSurfaceView.Renderer {
             GLES20.glUniformMatrix4fv(camTexMatrixHandle, 1, false, camTexMatrix, 0)
             GLES20.glUniform1f(camFlipHandle, if (flipX) -1f else 1f)
             GLES20.glUniform2f(camScaleHandle, camScaleX, camScaleY)
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, camTexture)
+            GLES20.glUniform1i(camTex, 0)
+            bgQuad.position(0)
+            GLES20.glEnableVertexAttribArray(camPos)
+            GLES20.glVertexAttribPointer(camPos, 2, GLES20.GL_FLOAT, false, 16, bgQuad)
+            bgQuad.position(2)
+            GLES20.glEnableVertexAttribArray(camUv)
+            GLES20.glVertexAttribPointer(camUv, 2, GLES20.GL_FLOAT, false, 16, bgQuad)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            GLES20.glDisableVertexAttribArray(camPos)
+            GLES20.glDisableVertexAttribArray(camUv)
+            GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        }
+
+        Matrix.setIdentityM(view, 0)
+        if (stereoMode) Matrix.translateM(view, 0, eyeOffset, 0f, 0f)
+        Matrix.rotateM(view, 0, -totalPitch, 1f, 0f, 0f)
+        Matrix.rotateM(view, 0, -totalYaw, 0f, 1f, 0f)
+
+        // Piso y grilla siempre (suave)
+        Matrix.setIdentityM(model, 0)
+        Matrix.translateM(model, 0, 0f, floorY, 0f)
+        Matrix.multiplyMM(tmp, 0, view, 0, model, 0)
+        Matrix.multiplyMM(mvp, 0, proj, 0, tmp, 0)
+        GLES20.glUseProgram(progColor)
+        GLES20.glUniformMatrix4fv(colMvp, 1, false, mvp, 0)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+
+        GLES20.glUniform4f(colColor, 0f, 0.8f, 0.4f, if (scanMode || gameMode) 0.12f else 0.04f)
+        floorQuad.position(0)
+        GLES20.glEnableVertexAttribArray(colPos)
+        GLES20.glVertexAttribPointer(colPos, 3, GLES20.GL_FLOAT, false, 12, floorQuad)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+
+        GLES20.glUniform4f(colColor, 0.1f, 1f, 0.5f, if (scanMode) 0.85f else 0.25f)
+        gridVerts.position(0)
+        GLES20.glVertexAttribPointer(colPos, 3, GLES20.GL_FLOAT, false, 12, gridVerts)
+        GLES20.glDrawArrays(GLES20.GL_LINES, 0, gridVerts.capacity() / 3)
+
+        GLES20.glDisableVertexAttribArray(colPos)
+        GLES20.glDisable(GLES20.GL_BLEND)
+
+        // Basura
+        if (gameMode) {
+            GLES20.glUseProgram(progColor)
+            GLES20.glEnable(GLES20.GL_BLEND)
+            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+            smallCubeVerts.position(0)
+            GLES20.glEnableVertexAttribArray(colPos)
+            GLES20.glVertexAttribPointer(colPos, 3, GLES20.GL_FLOAT, false, 12, smallCubeVerts)
+
+            for (t in trash) {
+                if (!t.dirty) continue
+                GLES20.glUniform4f(colColor, 1f, 0.35f, 0.15f, 1f)
+                Matrix.setIdentityM(model, 0)
+                Matrix.translateM(model, 0, t.x, floorY + 0.18f, t.z)
+                Matrix.multiplyMM(tmp, 0, view, 0, model, 0)
+                Matrix.multiplyMM(mvp, 0, proj, 0, tmp, 0)
+                GLES20.glUniformMatrix4fv(colMvp, 1, false, mvp, 0)
+                GLES20.glDrawArrays(GLES20.GL_LINES, 0, smallCubeVerts.capacity() / 3)
+            }
+
+            // Escoba virtual
+            if (broomValid) {
+                GLES20.glUniform4f(colColor, 0.2f, 1f, 0.3f, 1f)
+                Matrix.setIdentityM(model, 0)
+                Matrix.translateM(model, 0, broomX, floorY + 0.25f, broomZ)
+                Matrix.multiplyMM(tmp, 0, view, 0, model, 0)
+                Matrix.multiplyMM(mvp, 0, proj, 0, tmp, 0)
+                GLES20.glUniformMatrix4fv(colMvp, 1, false, mvp, 0)
+                GLES20.glDrawArrays(GLES20.GL_LINES, 0, smallCubeVerts.capacity() / 3)
+            }
+
+            GLES20.glDisableVertexAttribArray(colPos)
+            GLES20.glDisable(GLES20.GL_BLEND)
+        }
+
+        // Dock 3D
+        Matrix.setIdentityM(model, 0)
+        Matrix.translateM(model, 0, dockCenter[0], dockCenter[1], dockCenter[2])
+        Matrix.multiplyMM(tmp, 0, view, 0, model, 0)
+        Matrix.multiplyMM(mvp, 0, proj, 0, tmp, 0)
+
+        GLES20.glUseProgram(progTex)
+        GLES20.glUniformMatrix4fv(texMvp, 1, false, mvp, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, dockTex)
+        GLES20.glUniform1i(texSampler, 0)
+
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        dockQuad.position(0)
+        GLES20.glEnableVertexAttribArray(texPos)
+        GLES20.glVertexAttribPointer(texPos, 3, GLES20.GL_FLOAT, false, 20, dockQuad)
+        dockQuad.position(3)
+        GLES20.glEnableVertexAttribArray(texUv)
+        GLES20.glVertexAttribPointer(texUv, 2, GLES20.GL_FLOAT, false, 20, dockQuad)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisableVertexAttribArray(texPos)
+        GLES20.glDisableVertexAttribArray(texUv)
+        GLES20.glDisable(GLES20.GL_BLEND)
+    }
+
+    private fun drawPostProcess() {
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glUseProgram(progPost)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fboTex)
+        GLES20.glUniform1i(postTex, 0)
+        GLES20.glUniform1f(postK1, distortionK1)
+        GLES20.glUniform1f(postK2, distortionK2)
+        GLES20.glUniform1f(postVig, vignette)
+        postQuad.position(0)
+        GLES20.glEnableVertexAttribArray(postPos)
+        GLES20.glVertexAttribPointer(postPos, 2, GLES20.GL_FLOAT, false, 16, postQuad)
+        postQuad.position(2)
+        GLES20.glEnableVertexAttribArray(postUv)
+        GLES20.glVertexAttribPointer(postUv, 2, GLES20.GL_FLOAT, false, 16, postQuad)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisableVertexAttribArray(postPos)
+        GLES20.glDisableVertexAttribArray(postUv)
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+    }
+
+    private fun raycastToFloor(ndcX: Float, ndcY: Float, yaw: Float, pitch: Float): Pair<Float, Float>? {
+        Matrix.setIdentityM(view, 0)
+        Matrix.rotateM(view, 0, -pitch, 1f, 0f, 0f)
+        Matrix.rotateM(view, 0, -yaw, 0f, 1f, 0f)
+        Matrix.setIdentityM(model, 0)
+        Matrix.multiplyMM(tmp, 0, view, 0, model, 0)
+        Matrix.multiplyMM(mvp, 0, proj, 0, tmp, 0)
+        val inv = FloatArray(16)
+        if (!Matrix.invertM(inv, 0, mvp, 0)) return null
+        val near = floatArrayOf(ndcX, ndcY, -1f, 1f)
+        val far = floatArrayOf(ndcX, ndcY, 1f, 1f)
+        val wNear = FloatArray(4); val wFar = FloatArray(4)
+        Matrix.multiplyMV(wNear, 0, inv, 0, near, 0)
+        Matrix.multiplyMV(wFar, 0, inv, 0, far, 0)
+        val ox = wNear[0]/wNear[3]; val oy = wNear[1]/wNear[3]; val oz = wNear[2]/wNear[3]
+        val fx = wFar[0]/wFar[3]; val fy = wFar[1]/wFar[3]; val fz = wFar[2]/wFar[3]
+        var dx = fx-ox; var dy = fy-oy; var dz = fz-oz
+        val len = sqrt((dx*dx+dy*dy+dz*dz).toDouble()).toFloat()
+        if (len == 0f) return null
+        dx/=len; dy/=len; dz/=len
+        if (abs(dy) < 1e-5f) return null
+        val t = (floorY - oy) / dy
+        if (t <= 0f) return null
+        return Pair(ox + dx*t, oz + dz*t)
+    }
+
+    private var lastX = 0f; private var lastY = 0f; private var downX = 0f; private var downY = 0f; private var moved = false
+
+    fun onTouch(e: MotionEvent) {
+        when (e.action) {
+            MotionEvent.ACTION_DOWN -> { lastX = e.x; lastY = e.y; downX = e.x; downY = e.y; moved = false }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = e.x - lastX; val dy = e.y - lastY
+                if (hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > 16.0) {
+                    moved = true
+                    touchYaw -= dx * 0.15f
+                    touchPitch -= dy * 0.15f
+                    touchPitch = touchPitch.coerceIn(-80f, 80f)
+                }
+                lastX = e.x; lastY = e.y
+            }
+            MotionEvent.ACTION_UP -> if (!moved) handleTap(e.x, e.y)
+        }
+    }
+
+    private fun handleTap(x: Float, y: Float) {
+        val nx = (x / viewW.toFloat()) * 2f - 1f
+        val ny = 1f - (y / viewH.toFloat()) * 2f
+        val totalYaw = sensorYaw + touchYaw
+        val totalPitch = (sensorPitch + touchPitch).coerceIn(-80f, 80f)
+        Matrix.setIdentityM(view, 0)
+        Matrix.rotateM(view, 0, -totalPitch, 1f, 0f, 0f)
+        Matrix.rotateM(view, 0, -totalYaw, 0f, 1f, 0f)
+        Matrix.setIdentityM(model, 0)
+        Matrix.multiplyMM(tmp, 0, view, 0, model, 0)
+        Matrix.multiplyMM(mvp, 0, proj, 0, tmp, 0)
+        val inv = FloatArray(16)
+        if (!Matrix.invertM(inv, 0, mvp, 0)) return
+        val near = floatArrayOf(nx, ny, -1f, 1f); val far = floatArrayOf(nx, ny, 1f, 1f)
+        val wNear = FloatArray(4); val wFar = FloatArray(4)
+        Matrix.multiplyMV(wNear, 0, inv, 0, near, 0)
+        Matrix.multiplyMV(wFar, 0, inv, 0, far, 0)
+        val ox = wNear[0]/wNear[3]; val oy = wNear[1]/wNear[3]; val oz = wNear[2]/wNear[3]
+        val fx = wFar[0]/wFar[3]; val fy = wFar[1]/wFar[3]; val fz = wFar[2]/wFar[3]
+        var dx = fx-ox; var dy = fy-oy; var dz = fz-oz
+        val len = sqrt((dx*dx+dy*dy+dz*dz).toDouble()).toFloat()
+        if (len > 0f) { dx/=len; dy/=len; dz/=len }
+        val dzPlane = dockCenter[2]
+        if (abs(dz) > 1e-5f) {
+            val t = (dzPlane - oz) / dz
+            if (t > 0f) {
+                val hitX = ox + dx * t; val hitY = oy + dy * t
+                val left = dockCenter[0] - dockWidthWorld/2f; val right = dockCenter[0] + dockWidthWorld/2f
+                val bottom = dockCenter[1] - dockHeightWorld/2f; val top = dockCenter[1] + dockHeightWorld/2f
+                if (hitX in left..right && hitY in bottom..top) {
+                    val u = (hitX - left) / dockWidthWorld
+                    val v = 1f - (hitY - bottom) / dockHeightWorld
+                    for (i in dockRects.indices) if (dockRects[i].contains(u, v)) { onDockClick?.invoke(i); return }
+                }
+            }
+        }
+    }
+
+    private fun buildProgram(vs: String, fs: String): Int {
+        val v = compile(GLES20.GL_VERTEX_SHADER, vs)
+        val f = compile(GLES20.GL_FRAGMENT_SHADER, fs)
+        val p = GLES20.glCreateProgram()
+        GLES20.glAttachShader(p, v); GLES20.glAttachShader(p, f); GLES20.glLinkProgram(p)
+        return p
+    }
+
+    private fun compile(type: Int, src: String): Int {
+        val s = GLES20.glCreateShader(type)
+        GLES20.glShaderSource(s, src); GLES20.glCompileShader(s)
+        return s
+    }
+}
