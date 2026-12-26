@@ -1,5 +1,6 @@
 package com.vyro.phoenix
 
+import android.graphics.SurfaceTexture
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
@@ -14,9 +15,9 @@ import javax.microedition.khronos.opengles.GL10
 class Renderer : GLSurfaceView.Renderer {
 
     @Volatile var sensorProvider: (() -> Sensors?)? = null
+    @Volatile var surfaceTexture: SurfaceTexture? = null
     @Volatile var camTexture: Int = 0
     @Volatile var camReady: Boolean = false
-    @Volatile private var frameRequested = false
 
     private val proj = FloatArray(16)
     private val view = FloatArray(16)
@@ -45,10 +46,24 @@ class Renderer : GLSurfaceView.Renderer {
             position(0)
         }
 
-    fun markFrame() { frameRequested = true }
-
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0.02f, 0.03f, 0.09f, 1f)
+
+        // Textura externa para la cámara (se crea acá, con contexto GL)
+        val t = IntArray(1)
+        GLES20.glGenTextures(1, t, 0)
+        camTexture = t[0]
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, camTexture)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        surfaceTexture = SurfaceTexture(camTexture).apply {
+            setOnFrameAvailableListener {
+                camReady = true
+            }
+        }
+
         prog = buildProgram(
             """
             attribute vec2 aPos;
@@ -78,9 +93,9 @@ class Renderer : GLSurfaceView.Renderer {
         val px = ByteBuffer.allocateDirect(4 * 4).order(ByteOrder.nativeOrder())
         px.put(byteArrayOf(0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1))
         px.position(0)
-        val t = IntArray(1)
-        GLES20.glGenTextures(1, t, 0)
-        dummyTex = t[0]
+        val dt = IntArray(1)
+        GLES20.glGenTextures(1, dt, 0)
+        dummyTex = dt[0]
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, dummyTex)
         GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 2, 2, 0,
             GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, px)
@@ -100,6 +115,13 @@ class Renderer : GLSurfaceView.Renderer {
             yaw = s.yaw
             pitch = s.pitch
             roll = s.roll
+        }
+
+        // Actualizar frame de cámara en el hilo GL
+        surfaceTexture?.let { st ->
+            try {
+                if (camReady) st.updateTexImage()
+            } catch (_: Exception) { }
         }
 
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
