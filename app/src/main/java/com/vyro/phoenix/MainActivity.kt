@@ -55,6 +55,7 @@ class MainActivity : AppCompatActivity() {
             sensors = Sensors(this)
             camera = Camera(this, glView.renderer)
             glView.renderer.sensorProvider = { sensors }
+            glView.renderer.cameraProvider = { camera }
 
             if (ActivityCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -77,13 +78,15 @@ class MainActivity : AppCompatActivity() {
     private fun openCfg() {
         val gyro = sensors?.hasGyro == true
         val frames = camera?.frames() ?: 0
+        val flow = camera?.hasFlowData() == true
         val msg = buildString {
             appendLine("Cámara lista: ${camera?.isReady()}")
             appendLine("Frames de cámara: $frames")
             appendLine("Giroscopio: $gyro")
+            appendLine("Flujo óptico activo: $flow")
             appendLine()
             if (!gyro) {
-                appendLine("Sin giroscopio: arrastrá el dedo en la pantalla para mirar alrededor.")
+                appendLine("Sin giroscopio: arrastrá el dedo o mové el celular para mirar alrededor.")
             }
         }
         android.app.AlertDialog.Builder(this)
