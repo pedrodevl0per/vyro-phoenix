@@ -5,37 +5,44 @@ import rikka.shizuku.Shizuku
 
 object ShizukuBridge {
 
-    private var pendingAction: (() -> Unit)? = null
+    private var pending: (() -> Unit)? = null
     private var listenerAdded = false
 
-    fun check(): String {
-        return try {
-            if (!Shizuku.pingBinder()) "Shizuku no está iniciado"
-            else if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED)
-                "Aceptá el permiso de Shizuku"
-            else ""
-        } catch (e: Exception) {
-            "Shizuku: ${e.message}"
-        }
+    fun binderAlive(): Boolean {
+        return try { Shizuku.pingBinder() } catch (_: Exception) { false }
     }
 
-    fun requestPermissionAndRun(onGranted: () -> Unit) {
-        val state = check()
-        if (state.isEmpty()) {
-            onGranted()
-        } else if (state.contains("Aceptá")) {
-            pendingAction = onGranted
-            if (!listenerAdded) {
-                Shizuku.addRequestPermissionResultListener { _, grantResult ->
-                    if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                        pendingAction?.invoke()
-                    }
-                    pendingAction = null
+    fun hasPermission(): Boolean {
+        return try {
+            binderAlive() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        } catch (_: Exception) { false }
+    }
+
+    fun ensureListener() {
+        if (listenerAdded) return
+        try {
+            Shizuku.addRequestPermissionResultListener { requestCode, grantResult ->
+                if (requestCode == 100 && grantResult == PackageManager.PERMISSION_GRANTED) {
+                    val action = pending
+                    pending = null
+                    action?.invoke()
                 }
-                listenerAdded = true
             }
-            Shizuku.requestPermission(1)
+            listenerAdded = true
+        } catch (_: Throwable) {}
+    }
+
+    fun requestPermission(onGranted: () -> Unit) {
+        ensureListener()
+        if (hasPermission()) {
+            onGranted()
+            return
         }
+        if (!binderAlive()) return
+        pending = onGranted
+        try {
+            Shizuku.requestPermission(100)
+        } catch (_: Throwable) {}
     }
 
     fun run(vararg cmd: String): String? {
