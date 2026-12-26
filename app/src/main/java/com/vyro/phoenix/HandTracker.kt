@@ -13,7 +13,7 @@ import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetectorResult
 import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
 import com.google.mediapipe.tasks.components.containers.Detection
 
-class HandTracker(context: Context) {
+class HandTracker(private val context: Context) {
 
     private var handLandmarker: HandLandmarker? = null
     private var objectDetector: ObjectDetector? = null
@@ -54,7 +54,34 @@ class HandTracker(context: Context) {
                 .build()
             objectDetector = ObjectDetector.createFromOptions(context, oOpts)
             initialized = true
-        } catch (_: Throwable) {}
+        } catch (_: Throwable) {
+            // Si GPU falla, intentar CPU
+            try {
+                val baseCpu = BaseOptions.builder()
+                    .setModelAssetPath("hand_landmarker.task")
+                    .setDelegate(Delegate.CPU)
+                    .build()
+                val hOpts = HandLandmarker.HandLandmarkerOptions.builder()
+                    .setBaseOptions(baseCpu)
+                    .setRunningMode(RunningMode.VIDEO)
+                    .setNumHands(1)
+                    .build()
+                handLandmarker = HandLandmarker.createFromOptions(context, hOpts)
+
+                val objCpu = BaseOptions.builder()
+                    .setModelAssetPath("efficientdet_lite0.tflite")
+                    .setDelegate(Delegate.CPU)
+                    .build()
+                val oOpts = ObjectDetector.ObjectDetectorOptions.builder()
+                    .setBaseOptions(objCpu)
+                    .setRunningMode(RunningMode.VIDEO)
+                    .setScoreThreshold(0.35f)
+                    .setMaxResults(8)
+                    .build()
+                objectDetector = ObjectDetector.createFromOptions(context, oOpts)
+                initialized = true
+            } catch (_: Throwable) {}
+        }
     }
 
     fun analyze(image: ImageProxy) {
@@ -66,7 +93,7 @@ class HandTracker(context: Context) {
             val mpImage = MediaImageBuilder(image.image!!).build()
             val rot = image.imageInfo.rotationDegrees
 
-            val hr: HandLandmarkerResult? = handLandmarker?.detect(mpImage, now)
+            val hr: HandLandmarkerResult? = handLandmarker?.detect(mpImage)
             if (hr != null && hr.landmarks().isNotEmpty()) {
                 lastHand = hr.landmarks()[0]
                 lastHandRot = rot
@@ -75,7 +102,7 @@ class HandTracker(context: Context) {
             }
 
             if (frameCount++ % 3 == 0) {
-                val or: ObjectDetectorResult? = objectDetector?.detect(mpImage, now)
+                val or: ObjectDetectorResult? = objectDetector?.detect(mpImage)
                 if (or != null) {
                     lastObjects = or.detections()
                     lastObjRot = rot
@@ -95,7 +122,7 @@ class HandTracker(context: Context) {
 
     fun getHandNdc(): Pair<Float, Float>? {
         val hand = lastHand ?: return null
-        val lm = hand[8] // index fingertip
+        val lm = hand[8] // punta del dedo índice
         val (rx, ry) = rotate(lm.x(), lm.y(), lastHandRot)
         return Pair(rx * 2f - 1f, 1f - ry * 2f)
     }
