@@ -11,7 +11,7 @@ android {
         applicationId = "com.vyro.phoenix"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
+        versionCode = 5
         versionName = "0.1 Beta"
     }
 
