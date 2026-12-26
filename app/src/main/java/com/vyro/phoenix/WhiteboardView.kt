@@ -23,9 +23,21 @@ class WhiteboardView(context: Context) : View(context) {
     private var lastX = 0f
     private var lastY = 0f
 
-    init {
+    init { clear() }
+
+    fun setColor(c: Int) {
+        paint.color = c
+        paint.strokeWidth = 6f
+    }
+
+    fun eraser() {
+        paint.color = Color.BLACK
+        paint.strokeWidth = 40f
+    }
+
+    fun clear() {
         cv.drawColor(Color.BLACK)
-        layoutParams = android.view.ViewGroup.LayoutParams(800, 500)
+        invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -33,16 +45,18 @@ class WhiteboardView(context: Context) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        when (event.action) {
-            MotionEvent.ACTION_DOWN -> { lastX = event.x; lastY = event.y }
-            MotionEvent.ACTION_MOVE -> {
-                val sx = event.x * bmp.width / width
-                val sy = event.y * bmp.height / height
-                cv.drawLine(lastX * bmp.width / width, lastY * bmp.height / height, sx, sy, paint)
-                lastX = event.x; lastY = event.y
-                invalidate()
+        val x = event.x * bmp.width / width
+        val y = event.y * bmp.height / height
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                cv.drawPoint(x, y, paint)
             }
+            MotionEvent.ACTION_MOVE -> cv.drawLine(lastX, lastY, x, y, paint)
         }
+        lastX = x
+        lastY = y
+        invalidate()
         return true
     }
 }
