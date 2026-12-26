@@ -10,6 +10,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.recyclerview.widget.GridLayoutManager
@@ -31,21 +32,24 @@ object Ui {
 
     fun showConfig(ctx: Context, container: FrameLayout, renderer: Renderer, prefs: android.content.SharedPreferences) {
         container.removeAllViews()
+
+        val scroll = ScrollView(ctx).apply {
+            background = cardBg(40f)
+            setPadding(30, 30, 30, 30)
+        }
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg(40f)
-            setPadding(60, 48, 60, 48)
+            setPadding(30, 30, 30, 30)
         }
 
         fun addTitle(s: String) {
             card.addView(TextView(ctx).apply {
-                text = s; textSize = 26f; setTextColor(Color.WHITE); setPadding(0, 0, 0, 30)
+                text = s; textSize = 24f; setTextColor(Color.WHITE); setPadding(0, 0, 0, 16)
             })
         }
-
         fun addLabel(s: String) {
             card.addView(TextView(ctx).apply {
-                text = s; textSize = 16f; setTextColor(0xFFCCCCCC.toInt()); setPadding(0, 16, 0, 6)
+                text = s; textSize = 15f; setTextColor(0xFFCCCCCC.toInt()); setPadding(0, 12, 0, 4)
             })
         }
 
@@ -120,17 +124,15 @@ object Ui {
                 prefs.edit().putBoolean("stereo", c).apply()
             }
         })
-
         card.addView(CheckBox(ctx).apply {
             text = "Espejo horizontal de cámara"
             setTextColor(Color.WHITE)
-            isChecked = prefs.getBoolean("flipX", true)
+            isChecked = prefs.getBoolean("flipX", false)
             setOnCheckedChangeListener { _, c ->
                 renderer.flipX = c
                 prefs.edit().putBoolean("flipX", c).apply()
             }
         })
-
         card.addView(CheckBox(ctx).apply {
             text = "Forzar flujo óptico (sin giroscopio)"
             setTextColor(Color.WHITE)
@@ -145,18 +147,18 @@ object Ui {
             text = "Reiniciar escaneo"
             setOnClickListener { renderer.resetScan() }
         })
-
         card.addView(Button(ctx).apply {
             text = "Cerrar"
             setOnClickListener { container.visibility = View.GONE }
         })
 
+        scroll.addView(card)
         val lp = FrameLayout.LayoutParams(
-            (ctx.resources.displayMetrics.widthPixels * 0.65f).toInt(),
-            FrameLayout.LayoutParams.WRAP_CONTENT,
+            (ctx.resources.displayMetrics.widthPixels * 0.55f).toInt(),
+            (ctx.resources.displayMetrics.heightPixels * 0.85f).toInt(),
             Gravity.CENTER
         )
-        container.addView(card, lp)
+        container.addView(scroll, lp)
         container.visibility = View.VISIBLE
     }
 
@@ -168,7 +170,7 @@ object Ui {
             setPadding(48, 40, 48, 40)
         }
         card.addView(TextView(ctx).apply {
-            text = "Apps (flotante con Shizuku)"; textSize = 24f; setTextColor(Color.WHITE); setPadding(0,0,0,20)
+            text = "Apps (flotante con Shizuku)"; textSize = 22f; setTextColor(Color.WHITE); setPadding(0,0,0,16)
         })
 
         val pm = ctx.packageManager
@@ -186,8 +188,8 @@ object Ui {
             }
         }
         card.addView(rv, LinearLayout.LayoutParams(
-            (ctx.resources.displayMetrics.widthPixels * 0.6f).toInt(),
-            (ctx.resources.displayMetrics.heightPixels * 0.6f).toInt()
+            (ctx.resources.displayMetrics.widthPixels * 0.55f).toInt(),
+            (ctx.resources.displayMetrics.heightPixels * 0.55f).toInt()
         ))
 
         card.addView(Button(ctx).apply {
@@ -220,12 +222,12 @@ object Ui {
             }
             val iv = android.widget.ImageView(parent.context).apply {
                 id = android.R.id.icon
-                layoutParams = LinearLayout.LayoutParams(120, 120)
+                layoutParams = LinearLayout.LayoutParams(100, 100)
             }
             val tv = TextView(parent.context).apply {
                 id = android.R.id.text1
                 setTextColor(Color.WHITE)
-                textSize = 12f
+                textSize = 11f
                 gravity = Gravity.CENTER
                 maxLines = 1
             }
@@ -243,12 +245,16 @@ object Ui {
 
     fun showClock(ctx: Context, container: FrameLayout) {
         container.removeAllViews()
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = cardBg(40f)
+            setPadding(60, 40, 60, 40)
+        }
         val tv = TextView(ctx).apply {
             textSize = 64f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            background = cardBg(40f)
-            setPadding(60, 40, 60, 40)
         }
         val fmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
         val h = android.os.Handler(android.os.Looper.getMainLooper())
@@ -256,8 +262,12 @@ object Ui {
             override fun run() { tv.text = fmt.format(Date()); h.postDelayed(this, 1000) }
         }
         h.post(r)
-        tv.setOnClickListener { container.visibility = View.GONE }
-        container.addView(tv, FrameLayout.LayoutParams(
+        root.addView(tv)
+        root.addView(Button(ctx).apply {
+            text = "Cerrar"
+            setOnClickListener { container.visibility = View.GONE }
+        })
+        container.addView(root, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER
         ))
         container.visibility = View.VISIBLE
@@ -265,13 +275,23 @@ object Ui {
 
     fun showWhiteboard(ctx: Context, container: FrameLayout) {
         container.removeAllViews()
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg(30f)
+            setPadding(20, 20, 20, 20)
+        }
         val wb = WhiteboardView(ctx)
-        container.addView(wb, FrameLayout.LayoutParams(
-            (ctx.resources.displayMetrics.widthPixels * 0.8f).toInt(),
-            (ctx.resources.displayMetrics.heightPixels * 0.7f).toInt(),
-            Gravity.CENTER
+        root.addView(wb, LinearLayout.LayoutParams(
+            (ctx.resources.displayMetrics.widthPixels * 0.75f).toInt(),
+            (ctx.resources.displayMetrics.heightPixels * 0.6f).toInt()
         ))
-        container.setOnClickListener { container.visibility = View.GONE }
+        root.addView(Button(ctx).apply {
+            text = "Cerrar"
+            setOnClickListener { container.visibility = View.GONE }
+        })
+        container.addView(root, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER
+        ))
         container.visibility = View.VISIBLE
     }
 }
