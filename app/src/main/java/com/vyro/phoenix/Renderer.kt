@@ -20,12 +20,12 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
-import kotlin.math.atan2
 import kotlin.math.sqrt
 
 class Renderer : GLSurfaceView.Renderer {
 
     @Volatile var sensorProvider: (() -> Sensors?)? = null
+    @Volatile var cameraProvider: (() -> Camera?)? = null
     @Volatile var surfaceTexture: SurfaceTexture? = null
     @Volatile var camTexture: Int = 0
     @Volatile var camReady: Boolean = false
@@ -38,7 +38,6 @@ class Renderer : GLSurfaceView.Renderer {
     private val model = FloatArray(16)
     private val mvp = FloatArray(16)
     private val invMvp = FloatArray(16)
-    private val tmp = FloatArray(16)
 
     private var sensorYaw = 0f
     private var sensorPitch = 0f
@@ -72,12 +71,13 @@ class Renderer : GLSurfaceView.Renderer {
     private val dockWidthWorld = 1.6f
     private val dockHeightWorld = 0.34f
     private val dockCenter = floatArrayOf(0f, -0.32f, -1.3f)
-    private val dockYaw = 0f
-    private val dockPitch = 0f
 
     private val dockLabels = listOf("Apps","YouTube","Spotify","Wiki","Galería","Reloj","Pizarra","Escanear","Juego")
     private val dockIcons = listOf("▦","▶","♫","W","▣","◷","✎","⬚","🎮")
     private val dockRects = ArrayList<RectF>()
+
+    // Indicador de flow óptico
+    private var flowIndicator = 0f
 
     private val bgQuad: FloatBuffer = ByteBuffer.allocateDirect(4 * 4 * 2 * 4)
         .order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
@@ -90,54 +90,6 @@ class Renderer : GLSurfaceView.Renderer {
             position(0)
         }
 
-    private val floorQuad: FloatBuffer = ByteBuffer.allocateDirect(4 * 3 * 4)
-        .order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
-            put(floatArrayOf(
-                -4f, -1.5f, -4f,
-                 4f, -1.5f, -4f,
-                -4f, -1.5f,  1f,
-                 4f, -1.5f,  1f
-            ))
-            position(0)
-        }
-
-    private val gridVerts: FloatBuffer by lazy {
-        val v = ArrayList<Float>()
-        val size = 4.0f
-        val step = 0.5f
-        val y = -1.49f
-        var i = -size
-        while (i <= size) {
-            v.addAll(listOf(i, y, -4f, i, y, 1f))
-            v.addAll(listOf(-size, y, i, size, y, i))
-            i += step
-        }
-        val bb = ByteBuffer.allocateDirect(v.size * 4).order(ByteOrder.nativeOrder())
-        bb.asFloatBuffer().apply { put(v.toFloatArray()); position(0) }
-    }
-
-    private val cubeVerts: FloatBuffer by lazy {
-        val s = 0.35f
-        val cx = 0f; val cy = 0f; val cz = -2.2f
-        val v = floatArrayOf(
-            cx-s,cy-s,cz-s,  cx+s,cy-s,cz-s,
-            cx+s,cy-s,cz-s,  cx+s,cy+s,cz-s,
-            cx+s,cy+s,cz-s,  cx-s,cy+s,cz-s,
-            cx-s,cy+s,cz-s,  cx-s,cy-s,cz-s,
-            cx-s,cy-s,cz+s,  cx+s,cy-s,cz+s,
-            cx+s,cy-s,cz+s,  cx+s,cy+s,cz+s,
-            cx+s,cy+s,cz+s,  cx-s,cy+s,cz+s,
-            cx-s,cy+s,cz+s,  cx-s,cy-s,cz+s,
-            cx-s,cy-s,cz-s,  cx-s,cy-s,cz+s,
-            cx+s,cy-s,cz-s,  cx+s,cy-s,cz+s,
-            cx-s,cy+s,cz-s,  cx-s,cy+s,cz+s,
-            cx+s,cy+s,cz-s,  cx+s,cy+s,cz+s
-        )
-        val bb = ByteBuffer.allocateDirect(v.size * 4).order(ByteOrder.nativeOrder())
-        bb.asFloatBuffer().apply { put(v); position(0) }
-    }
-
-    // Quad del dock 3D
     private val dockQuad: FloatBuffer = ByteBuffer.allocateDirect(4 * 3 * 2 * 4)
         .order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
             put(floatArrayOf(
@@ -309,7 +261,6 @@ class Renderer : GLSurfaceView.Renderer {
 
             cv.drawText(dockLabels[i], cx, h * 0.88f, labelPaint)
 
-            // rect táctil en coordenadas normalizadas 0..1 (invertidas para UV)
             val left = (20f + slotW * i) / w
             val right = (20f + slotW * (i + 1)) / w
             dockRects.add(RectF(left, 0.2f, right, 0.95f))
@@ -332,9 +283,18 @@ class Renderer : GLSurfaceView.Renderer {
 
     override fun onDrawFrame(gl: GL10?) {
         val s = sensorProvider?.invoke()
+        val c = cameraProvider?.invoke()
+
         if (s != null) {
             sensorYaw = s.yaw
             sensorPitch = s.pitch
+        }
+
+        // Si no hay giroscopio, usar flujo óptico
+        val useFlow = s != null && !s.hasGyro
+        if (useFlow && c != null && c.hasFlowData()) {
+            sensorYaw = c.getFlowYaw()
+            sensorPitch = c.getFlowPitch()
         }
 
         if (dockTexDirty) {
@@ -353,7 +313,7 @@ class Renderer : GLSurfaceView.Renderer {
 
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
-        // 1) Cámara de fondo (sin distorsión de rotación, llena toda la pantalla)
+        // 1) Cámara de fondo
         if (camReady && camTexture != 0) {
             Matrix.setIdentityM(model, 0)
             Matrix.multiplyMM(mvp, 0, proj, 0, model, 0)
@@ -374,51 +334,16 @@ class Renderer : GLSurfaceView.Renderer {
             GLES20.glDisableVertexAttribArray(camUv)
         }
 
-        // 2) Vista 3D con giro de cabeza / dedo
+        // 2) Vista 3D
         val totalYaw = sensorYaw + touchYaw
         val totalPitch = (sensorPitch + touchPitch).coerceIn(-80f, 80f)
         Matrix.setIdentityM(view, 0)
         Matrix.rotateM(view, 0, -totalPitch, 1f, 0f, 0f)
         Matrix.rotateM(view, 0, -totalYaw, 0f, 1f, 0f)
 
-        // 3) Piso + grilla + cubo
-        Matrix.setIdentityM(model, 0)
-        Matrix.multiplyMM(mvp, 0, view, 0, model, 0)
-        Matrix.multiplyMM(mvp, 0, proj, 0, mvp, 0)
-
-        GLES20.glUseProgram(progColor)
-        GLES20.glUniformMatrix4fv(colMvp, 1, false, mvp, 0)
-
-        GLES20.glEnable(GLES20.GL_BLEND)
-        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-
-        // Piso
-        GLES20.glUniform4f(colColor, 0f, 0.9f, 0.4f, 0.10f)
-        floorQuad.position(0)
-        GLES20.glEnableVertexAttribArray(colPos)
-        GLES20.glVertexAttribPointer(colPos, 3, GLES20.GL_FLOAT, false, 12, floorQuad)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-
-        // Grilla
-        GLES20.glUniform4f(colColor, 0.1f, 1f, 0.5f, 0.85f)
-        gridVerts.position(0)
-        GLES20.glVertexAttribPointer(colPos, 3, GLES20.GL_FLOAT, false, 12, gridVerts)
-        GLES20.glDrawArrays(GLES20.GL_LINES, 0, gridVerts.capacity() / 3)
-
-        // Cubo
-        GLES20.glUniform4f(colColor, 0.2f, 0.9f, 1f, 1f)
-        cubeVerts.position(0)
-        GLES20.glVertexAttribPointer(colPos, 3, GLES20.GL_FLOAT, false, 12, cubeVerts)
-        GLES20.glDrawArrays(GLES20.GL_LINES, 0, cubeVerts.capacity() / 3)
-
-        GLES20.glDisableVertexAttribArray(colPos)
-
-        // 4) Dock 3D anclado al mundo
+        // 3) Dock 3D anclado al mundo
         Matrix.setIdentityM(model, 0)
         Matrix.translateM(model, 0, dockCenter[0], dockCenter[1], dockCenter[2])
-        Matrix.rotateM(model, 0, dockYaw, 0f, 1f, 0f)
-        Matrix.rotateM(model, 0, dockPitch, 1f, 0f, 0f)
-
         Matrix.multiplyMM(mvp, 0, view, 0, model, 0)
         Matrix.multiplyMM(mvp, 0, proj, 0, mvp, 0)
 
@@ -427,6 +352,9 @@ class Renderer : GLSurfaceView.Renderer {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, dockTex)
         GLES20.glUniform1i(texSampler, 0)
+
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
 
         dockQuad.position(0)
         GLES20.glEnableVertexAttribArray(texPos)
@@ -437,7 +365,6 @@ class Renderer : GLSurfaceView.Renderer {
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         GLES20.glDisableVertexAttribArray(texPos)
         GLES20.glDisableVertexAttribArray(texUv)
-
         GLES20.glDisable(GLES20.GL_BLEND)
     }
 
@@ -477,14 +404,12 @@ class Renderer : GLSurfaceView.Renderer {
     }
 
     private fun handleTap(x: Float, y: Float) {
-        // Convertir toque de pantalla a ray en mundo
         val nx = (x / viewW.toFloat()) * 2f - 1f
         val ny = 1f - (y / viewH.toFloat()) * 2f
 
         val totalYaw = sensorYaw + touchYaw
         val totalPitch = (sensorPitch + touchPitch).coerceIn(-80f, 80f)
 
-        // Invertir VP
         Matrix.setIdentityM(view, 0)
         Matrix.rotateM(view, 0, -totalPitch, 1f, 0f, 0f)
         Matrix.rotateM(view, 0, -totalYaw, 0f, 1f, 0f)
@@ -513,7 +438,6 @@ class Renderer : GLSurfaceView.Renderer {
         val len = sqrt((dx*dx + dy*dy + dz*dz).toDouble()).toFloat()
         if (len > 0f) { dx /= len; dy /= len; dz /= len }
 
-        // Plano del dock (z = -1.3, frente al usuario mirando a +z)
         val dzPlane = dockCenter[2]
         if (kotlin.math.abs(dz) < 1e-5f) return
         val t = (dzPlane - oz) / dz
@@ -528,7 +452,7 @@ class Renderer : GLSurfaceView.Renderer {
 
         if (hitX in left..right && hitY in bottom..top) {
             val u = (hitX - left) / dockWidthWorld
-            val v = 1f - (hitY - bottom) / dockHeightWorld // 0 arriba, 1 abajo
+            val v = 1f - (hitY - bottom) / dockHeightWorld
             for (i in dockRects.indices) {
                 if (dockRects[i].contains(u, v)) {
                     onDockClick?.invoke(i)
