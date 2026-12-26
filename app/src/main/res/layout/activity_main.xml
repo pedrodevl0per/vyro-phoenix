@@ -1,4 +1,5 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#050817">
@@ -11,47 +12,40 @@
     <LinearLayout
         android:id="@+id/hud"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:orientation="vertical"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:orientation="horizontal"
         android:padding="16dp"
+        android:gravity="center_vertical"
         android:clickable="false"
         android:focusable="false">
 
-        <LinearLayout
-            android:layout_width="match_parent"
+        <TextView
+            android:id="@+id/score"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="end"
-            android:clickable="false"
-            android:focusable="false">
-
-            <TextView
-                android:id="@+id/clock"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="--:--"
-                android:textColor="#FFFFFF"
-                android:textSize="18sp"
-                android:layout_gravity="center_vertical"
-                android:layout_marginEnd="16dp"/>
-
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/cfgBtn"
-                android:layout_width="56dp"
-                android:layout_height="56dp"
-                android:text="⚙"
-                android:textSize="24sp"
-                android:background="@drawable/bg_circle_btn"
-                android:textColor="#FFFFFF"/>
-
-        </LinearLayout>
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
             android:layout_weight="1"
-            android:clickable="false"
-            android:focusable="false"/>
+            android:text=""
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"/>
+
+        <TextView
+            android:id="@+id/clock"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="--:--"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:layout_marginEnd="16dp"/>
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/cfgBtn"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:text="⚙"
+            android:textSize="24sp"
+            android:background="@drawable/bg_circle_btn"
+            android:textColor="#FFFFFF"/>
 
     </LinearLayout>
 </FrameLayout>
