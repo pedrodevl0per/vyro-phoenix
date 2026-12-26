@@ -15,7 +15,12 @@ import androidx.lifecycle.LifecycleOwner
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
-class Camera(private val ctx: Context, private val renderer: Renderer) {
+class Camera(
+    private val ctx: Context,
+    private val renderer: Renderer,
+    private val handTracker: HandTracker,
+    private val displayRotation: Int
+) {
 
     private var provider: ProcessCameraProvider? = null
     private val executor = Executors.newSingleThreadExecutor()
@@ -38,7 +43,6 @@ class Camera(private val ctx: Context, private val renderer: Renderer) {
         if (started) return
         if (ActivityCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA)
             != PackageManager.PERMISSION_GRANTED) return
-
         if (renderer.surfaceTexture != null) bindAsync()
         else renderer.onSurfaceReady = { bindAsync() }
     }
@@ -58,29 +62,28 @@ class Camera(private val ctx: Context, private val renderer: Renderer) {
         try { surface?.release() } catch (_: Exception) {}
         surface = Surface(st)
 
-        val preview = Preview.Builder().build()
+        val preview = Preview.Builder()
+            .setTargetRotation(displayRotation)
+            .build()
         preview.setSurfaceProvider(executor) { request ->
             val s = surface
-            if (s != null && s.isValid) {
-                request.provideSurface(s, executor) { }
-            } else {
-                request.willNotProvideSurface()
-            }
+            if (s != null && s.isValid) request.provideSurface(s, executor) { }
+            else request.willNotProvideSurface()
         }
 
         val analysis = ImageAnalysis.Builder()
+            .setTargetRotation(displayRotation)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
-        analysis.setAnalyzer(flowExecutor) { image -> analyzeFlow(image) }
+        analysis.setAnalyzer(flowExecutor) { image ->
+            analyzeFlow(image)
+            handTracker.analyze(image)
+            image.close()
+        }
 
         try {
             p.unbindAll()
-            p.bindToLifecycle(
-                ctx as LifecycleOwner,
-                CameraSelector.DEFAULT_BACK_CAMERA,
-                preview,
-                analysis
-            )
+            p.bindToLifecycle(ctx as LifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
             started = true
         } catch (e: Exception) {
             try {
@@ -93,8 +96,7 @@ class Camera(private val ctx: Context, private val renderer: Renderer) {
 
     private fun analyzeFlow(image: ImageProxy) {
         try {
-            val w = image.width
-            val h = image.height
+            val w = image.width; val h = image.height
             val plane = image.planes[0]
             val buffer = plane.buffer
             val rowStride = plane.rowStride
@@ -112,9 +114,7 @@ class Camera(private val ctx: Context, private val renderer: Renderer) {
             lastLuma = luma
 
             if (prev != null && prev.size == luma.size) {
-                var dxSum = 0f
-                var dySum = 0f
-                var count = 0
+                var dxSum = 0f; var dySum = 0f; var count = 0
                 val step = 8
                 for (y in h / 4 until h * 3 / 4 step step) {
                     for (x in w / 4 until w * 3 / 4 step step) {
@@ -133,18 +133,14 @@ class Camera(private val ctx: Context, private val renderer: Renderer) {
                     }
                 }
                 if (count > 5) {
-                    val dx = dxSum / count
-                    val dy = dySum / count
+                    val dx = dxSum / count; val dy = dySum / count
                     flowYaw -= dx * 0.10f
                     flowPitch -= dy * 0.10f
                     flowPitch = flowPitch.coerceIn(-80f, 80f)
                     hasFlow = true
                 }
             }
-        } catch (_: Exception) {
-        } finally {
-            image.close()
-        }
+        } catch (_: Exception) {}
     }
 
     fun stop() {
