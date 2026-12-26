@@ -145,4 +145,72 @@ object VyroMath {
         }
         return mask
     }
+
+    /**
+     * Gestos a partir de los 21 puntos de la mano (x, y en píxeles).
+     * Devuelve (cuánto está cerrado el pellizco, palma abierta). Pellizco: ratio chico.
+     */
+    fun handGesture(x: FloatArray, y: FloatArray): Pair<Float, Boolean> {
+        fun d(a: Int, b: Int) = sqrt((x[a] - x[b]) * (x[a] - x[b]) + (y[a] - y[b]) * (y[a] - y[b]))
+        val size = d(0, 9).coerceAtLeast(1f) // muñeca a base del dedo medio
+        val pinch = d(4, 8) / size
+        val open = pinch > 0.8f && intArrayOf(8, 12, 16, 20).all { d(0, it) > d(0, it - 2) * 1.2f }
+        return Pair(pinch, open)
+    }
+
+    /**
+     * Movimiento de la imagen (cur[x,y] ~ prev[x+dx, y+dy]) siguiendo varios bloques.
+     * Se usa la mediana, así una mano o algo que pasa no arrastra la vista.
+     * Devuelve null si no hay suficientes bloques con bordes.
+     */
+    fun blockShift(prev: IntArray, cur: IntArray, w: Int, h: Int): Pair<Float, Float>? {
+        val size = 16; val rx = 24; val ry = 12
+        val xs = ArrayList<Float>(); val ys = ArrayList<Float>()
+        val cost = IntArray(2 * rx + 1)
+        for (row in 0 until 3) for (col in 0 until 6) {
+            val x0 = rx + col * (w - 2 * rx - size) / 5
+            val y0 = ry + row * (h - 2 * ry - size) / 2
+            var edges = 0
+            for (y in 0 until size step 2) for (x in 0 until size step 2) {
+                val i = (y0 + y) * w + x0 + x
+                edges += kotlin.math.abs(cur[i + 1] - cur[i])
+            }
+            if (edges < 64 * 4) continue // liso: no sirve para medir
+            var best = Int.MAX_VALUE; var bx = 0; var by = 0
+            for (sy in -ry..ry) for (sx in -rx..rx) {
+                var sad = 0
+                for (y in 0 until size step 2) {
+                    var a = (y0 + y) * w + x0
+                    var b = (y0 + y + sy) * w + x0 + sx
+                    for (x in 0 until size step 2) {
+                        sad += kotlin.math.abs(cur[a] - prev[b]); a += 2; b += 2
+                    }
+                    if (sad >= best) break
+                }
+                if (sad < best) { best = sad; bx = sx; by = sy }
+            }
+            if (best > 64 * 25 || kotlin.math.abs(bx) == rx) continue // no se parece: descartado
+            // ajuste fino entre píxeles
+            for (sx in bx - 1..bx + 1) {
+                var sad = 0
+                for (y in 0 until size step 2) for (x in 0 until size step 2)
+                    sad += kotlin.math.abs(cur[(y0 + y) * w + x0 + x] - prev[(y0 + y + by) * w + x0 + x + sx])
+                cost[sx + rx] = sad
+            }
+            val l = cost[bx - 1 + rx]; val c = cost[bx + rx]; val r = cost[bx + 1 + rx]
+            val den = l - 2 * c + r
+            xs.add(bx + if (den > 0) 0.5f * (l - r) / den else 0f)
+            ys.add(by.toFloat())
+        }
+        if (xs.size < 4) return null
+        xs.sort(); ys.sort()
+        return Pair(xs[xs.size / 2], ys[ys.size / 2])
+    }
+
+    /** Inclinación lateral de la cabeza en grados, según la gravedad. 0 si el celular está acostado. */
+    fun rollFromGravity(x: Float, y: Float, displayDeg: Int): Float {
+        if (x * x + y * y < 12f) return 0f
+        val (side, up) = if (displayDeg == 270) Pair(-y, -x) else Pair(y, x)
+        return Math.toDegrees(atan2(side.toDouble(), up.toDouble())).toFloat()
+    }
 }
