@@ -1,8 +1,10 @@
 # VYRO Phoenix
 
+¡VYRO Phoenix está aquí!
+
 Beta of Vyro in a new system!
 
-App Android de realidad mixta para visor VR Box. Rewrite nativo en Kotlin + OpenGL ES + CameraX + SensorManager + MediaPipe Android + Shizuku.
+App de Android de realidad mixta para visor VR Box. Rewrite nativo en Kotlin + OpenGL ES + CameraX + SensorManager + MediaPipe Android + Shizuku.
 
 ## Versión
 App nueva (`com.vyro.phoenix`), no hace falta desinstalar VYRO Official (`com.vyro`).
