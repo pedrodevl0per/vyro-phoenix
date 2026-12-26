@@ -54,10 +54,19 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginBottom="100dp"
-        android:background="#CC1A1A2E"
-        android:padding="10dp"
+        android:layout_marginBottom="110dp"
+        android:background="#CC14142A"
+        android:padding="12dp"
         android:textColor="#FFFFFF"
-        android:textSize="16sp"
+        android:textSize="15sp"
         android:visibility="gone"/>
+
+    <FrameLayout
+        android:id="@+id/overlayContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#CC050510"
+        android:visibility="gone"
+        android:clickable="true"
+        android:focusable="true"/>
 </FrameLayout>
