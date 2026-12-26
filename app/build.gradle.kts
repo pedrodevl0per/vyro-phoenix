@@ -11,8 +11,8 @@ android {
         applicationId = "com.vyro.phoenix"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "0.2.0 Beta"
+        versionCode = 8
+        versionName = "0.3.0 Beta"
     }
 
     signingConfigs {
@@ -37,6 +37,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { viewBinding = true }
+    androidResources { noCompress += listOf("task", "tflite") }
 }
 
 dependencies {
