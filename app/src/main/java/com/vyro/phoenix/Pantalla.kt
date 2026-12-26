@@ -20,13 +20,10 @@ class Pantalla(private val activity: Activity, private val root: FrameLayout) {
     private var display: VirtualDisplay? = null
     private val shell = Executors.newSingleThreadExecutor()
 
-    fun check(): String = ShizukuBridge.check()
     fun isOpen(): Boolean = view != null
 
     fun open(pkg: String) {
-        ShizukuBridge.requestPermissionAndRun {
-            activity.runOnUiThread { openInternal(pkg) }
-        }
+        activity.runOnUiThread { openInternal(pkg) }
     }
 
     private fun openInternal(pkg: String) {
@@ -63,8 +60,8 @@ class Pantalla(private val activity: Activity, private val root: FrameLayout) {
         }
 
         val dm = activity.resources.displayMetrics
-        val w = (dm.widthPixels * 0.8f).toInt()
-        val h = (dm.heightPixels * 0.6f).toInt()
+        val w = (dm.widthPixels * 0.78f).toInt()
+        val h = (dm.heightPixels * 0.58f).toInt()
         root.addView(tv, FrameLayout.LayoutParams(w, h, Gravity.CENTER))
     }
 
@@ -78,8 +75,6 @@ class Pantalla(private val activity: Activity, private val root: FrameLayout) {
     }
 
     private fun run(vararg cmd: String) {
-        shell.execute {
-            ShizukuBridge.run(*cmd)
-        }
+        shell.execute { ShizukuBridge.run(*cmd) }
     }
 }
