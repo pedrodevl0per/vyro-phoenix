@@ -5,15 +5,12 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Button
-import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -23,7 +20,6 @@ class MainActivity : AppCompatActivity() {
     private var sensors: Sensors? = null
     private var camera: Camera? = null
     private lateinit var clock: TextView
-    private lateinit var dockRv: RecyclerView
     private var failed = false
 
     private val clockFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
@@ -49,24 +45,11 @@ class MainActivity : AppCompatActivity() {
 
             glView = findViewById(R.id.gl)
             clock = findViewById(R.id.clock)
-            dockRv = findViewById(R.id.dock)
             findViewById<Button>(R.id.cfgBtn).setOnClickListener { openCfg() }
 
-            dockRv.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
-            dockRv.adapter = DockAdapter(
-                listOf(
-                    "▦" to "Apps",
-                    "▶" to "YouTube",
-                    "♫" to "Spotify",
-                    "W" to "Wiki",
-                    "▣" to "Galería",
-                    "◷" to "Reloj",
-                    "✎" to "Pizarra",
-                    "⬚" to "Escanear",
-                    "🎮" to "Juego"
-                )
-            ) { label ->
-                android.widget.Toast.makeText(this, "Próximamente: $label", android.widget.Toast.LENGTH_SHORT).show()
+            glView.renderer.onDockClick = { idx ->
+                val names = listOf("Apps","YouTube","Spotify","Wiki","Galería","Reloj","Pizarra","Escanear","Juego")
+                android.widget.Toast.makeText(this, "Próximamente: ${names.getOrElse(idx) { "?" }}", android.widget.Toast.LENGTH_SHORT).show()
             }
 
             sensors = Sensors(this)
@@ -92,9 +75,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openCfg() {
+        val gyro = sensors?.hasGyro == true
+        val frames = camera?.frames() ?: 0
+        val msg = buildString {
+            appendLine("Cámara lista: ${camera?.isReady()}")
+            appendLine("Frames de cámara: $frames")
+            appendLine("Giroscopio: $gyro")
+            appendLine()
+            if (!gyro) {
+                appendLine("Sin giroscopio: arrastrá el dedo en la pantalla para mirar alrededor.")
+            }
+        }
         android.app.AlertDialog.Builder(this)
             .setTitle("Configuración")
-            .setMessage("Cámara lista: ${camera?.isReady()}\nGiroscopio: ${sensors?.hasGyro}")
+            .setMessage(msg)
             .setPositiveButton("OK", null)
             .show()
     }
