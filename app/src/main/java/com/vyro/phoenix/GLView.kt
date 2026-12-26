@@ -21,7 +21,10 @@ class GLView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        renderer.onTouch(event)
+        val action = event.actionMasked
+        val x = event.x
+        val y = event.y
+        queueEvent { renderer.onTouch(action, x, y) }
         return true
     }
 }
