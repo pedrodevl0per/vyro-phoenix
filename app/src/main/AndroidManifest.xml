@@ -10,7 +10,7 @@
     <application
         android:label="VYRO Phoenix"
         android:icon="@drawable/ic_launcher"
-        android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+        android:theme="@style/Theme.AppCompat.NoActionBar"
         android:hardwareAccelerated="true"
         android:largeHeap="true">
         <activity
