@@ -18,16 +18,17 @@ import java.util.*
 class MainActivity : AppCompatActivity() {
 
     private lateinit var glView: GLView
-    private lateinit var sensors: Sensors
-    private lateinit var camera: Camera
+    private var sensors: Sensors? = null
+    private var camera: Camera? = null
     private lateinit var clock: TextView
     private lateinit var dock: LinearLayout
+    private var failed = false
 
     private val clockFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
     private val clockHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val clockTick = object : Runnable {
         override fun run() {
-            clock.text = clockFormat.format(Date())
+            if (::clock.isInitialized) clock.text = clockFormat.format(Date())
             clockHandler.postDelayed(this, 30_000)
         }
     }
@@ -62,7 +63,7 @@ class MainActivity : AppCompatActivity() {
 
             clockHandler.post(clockTick)
         } catch (t: Throwable) {
-            // Si algo falla en onCreate, mostrar el error en pantalla en vez de crashear
+            failed = true
             val tv = TextView(this)
             tv.text = "ERROR AL INICIAR:\n${t.javaClass.simpleName}\n${t.message}\n\n${t.stackTrace.take(6).joinToString("\n")}"
             tv.textSize = 14f
@@ -97,22 +98,24 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        sensors.start()
-        camera.start()
+        if (failed) return
+        sensors?.start()
+        camera?.start()
         glView.onResume()
     }
 
     override fun onPause() {
         super.onPause()
-        sensors.stop()
-        camera.stop()
+        if (failed) return
+        sensors?.stop()
+        camera?.stop()
         glView.onPause()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 1 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            camera.start()
+            camera?.start()
         }
     }
 }
