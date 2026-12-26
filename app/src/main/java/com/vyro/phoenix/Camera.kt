@@ -3,7 +3,9 @@ package com.vyro.phoenix
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.util.Log
 import android.view.Surface
+import androidx.camera.core.AspectRatio
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -13,7 +15,6 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import java.util.concurrent.Executors
-import kotlin.math.abs
 
 class Camera(
     private val ctx: Context,
@@ -23,140 +24,195 @@ class Camera(
 ) {
 
     private var provider: ProcessCameraProvider? = null
-    private val executor = Executors.newSingleThreadExecutor()
-    private val flowExecutor = Executors.newSingleThreadExecutor()
-    private var surface: Surface? = null
-    private var started = false
+    private val analysisExecutor = Executors.newSingleThreadExecutor()
+    private var active = false
 
-    private var lastLuma: ByteArray? = null
-    private var lastLumaW = 0
-    private var lastLumaH = 0
-    private var flowYaw = 0f
-    private var flowPitch = 0f
-    private var hasFlow = false
+    private var lastProfile: FloatArray? = null
+    @Volatile private var flowYaw = 0f
+    @Volatile private var flowPitch = 0f
+    private var lastRows: FloatArray? = null
+    private var held = 0
+    @Volatile var needFlow = false
 
-    fun isReady(): Boolean = started
-    fun frames(): Int = renderer.camFrames
     fun getFlowYaw(): Float = flowYaw
     fun getFlowPitch(): Float = flowPitch
-    fun hasFlowData(): Boolean = hasFlow
 
     fun start() {
-        if (started) return
+        active = true
         if (ActivityCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA)
             != PackageManager.PERMISSION_GRANTED) return
+        // Se vuelve a enlazar cada vez que OpenGL crea una textura nueva
+        renderer.onSurfaceReady = { ContextCompat.getMainExecutor(ctx).execute { bindAsync() } }
         if (renderer.surfaceTexture != null) bindAsync()
-        else renderer.onSurfaceReady = { bindAsync() }
     }
 
     private fun bindAsync() {
         val future = ProcessCameraProvider.getInstance(ctx)
         future.addListener({
-            provider = future.get()
-            bind()
+            try {
+                provider = future.get()
+                if (active) bind()
+            } catch (e: Exception) {
+                fail(e)
+            }
         }, ContextCompat.getMainExecutor(ctx))
     }
 
+    @Suppress("DEPRECATION")
     private fun bind() {
         val p = provider ?: return
         val st = renderer.surfaceTexture ?: return
 
-        try { surface?.release() } catch (_: Exception) {}
-        surface = Surface(st)
-
-        // Preview SIN targetRotation (FIX: cámara acostada por doble rotación)
-        val preview = Preview.Builder().build()
-        preview.setSurfaceProvider(executor) { request ->
-            val s = surface
-            if (s != null && s.isValid) request.provideSurface(s, executor) { }
-            else request.willNotProvideSurface()
+        val preview = Preview.Builder()
+            .setTargetAspectRatio(AspectRatio.RATIO_16_9)
+            .setTargetRotation(displayRotation)
+            .build()
+        preview.setSurfaceProvider(ContextCompat.getMainExecutor(ctx)) { request ->
+            val size = request.resolution
+            // El buffer tiene que medir lo que pide la cámara, si no sale negro o deformado
+            st.setDefaultBufferSize(size.width, size.height)
+            renderer.setCameraSize(size.width, size.height)
+            val surface = Surface(st)
+            request.provideSurface(surface, ContextCompat.getMainExecutor(ctx)) { surface.release() }
         }
 
         val analysis = ImageAnalysis.Builder()
+            .setTargetAspectRatio(AspectRatio.RATIO_16_9)
             .setTargetRotation(displayRotation)
+            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
-        analysis.setAnalyzer(flowExecutor) { image ->
-            analyzeFlow(image)
-            handTracker.analyze(image)
-            image.close()
+        analysis.setAnalyzer(analysisExecutor) { image ->
+            try {
+                if (needFlow) analyzeFlow(image) else lastProfile = null
+                if (renderer.scanMode) analyzeFloor(image)
+                handTracker.analyze(image)
+            } catch (e: Throwable) {
+                Log.e("VYRO", "Análisis: ${e.message}")
+            } finally {
+                image.close()
+            }
         }
 
+        val owner = ctx as LifecycleOwner
         try {
             p.unbindAll()
-            p.bindToLifecycle(ctx as LifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-            started = true
-        } catch (_: Exception) {
+            p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+        } catch (e: Exception) {
+            Log.e("VYRO", "Preview+análisis falló: ${e.message}")
             try {
                 p.unbindAll()
-                p.bindToLifecycle(ctx as LifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
-                started = true
-            } catch (_: Exception) {}
+                p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
+            } catch (e2: Exception) {
+                fail(e2)
+            }
         }
     }
 
+    private fun fail(e: Exception) {
+        Log.e("VYRO", "Cámara: ${e.message}")
+        renderer.onMessage?.invoke("Cámara: ${e.message}")
+    }
+
+    /** Giroscopio por cámara: mide cuánto se corrió la imagen y acumula el ángulo. */
     private fun analyzeFlow(image: ImageProxy) {
-        try {
-            val w = image.width; val h = image.height
-            val plane = image.planes[0]
-            val buffer = plane.buffer
-            val rowStride = plane.rowStride
-            val pixelStride = plane.pixelStride
-            buffer.rewind()
+        val w = image.width; val h = image.height
+        val plane = image.planes[0]
+        val buf = plane.buffer
+        val rot = image.imageInfo.rotationDegrees
+        val sideways = rot == 90 || rot == 270
+        val outW = if (sideways) h else w
+        val outH = if (sideways) w else h
 
-            val luma = ByteArray(w * h)
-            var idx = 0
-            for (y in 0 until h) {
-                val base = y * rowStride
-                for (x in 0 until w) luma[idx++] = buffer.get(base + x * pixelStride)
+        // canal verde como luminancia, en coordenadas de la imagen ya derecha
+        fun luma(ux: Int, uy: Int): Int {
+            val x: Int; val y: Int
+            when (rot) {
+                90 -> { x = uy; y = h - 1 - ux }
+                180 -> { x = w - 1 - ux; y = h - 1 - uy }
+                270 -> { x = w - 1 - uy; y = ux }
+                else -> { x = ux; y = uy }
             }
+            return buf.get(y * plane.rowStride + x * plane.pixelStride + 1).toInt() and 0xFF
+        }
 
-            val prev = lastLuma
-            val prevW = lastLumaW
-            val prevH = lastLumaH
-            lastLuma = luma
-            lastLumaW = w; lastLumaH = h
+        // Perfil de columnas (giro a los lados) y de filas (arriba/abajo)
+        val cols = FloatArray(160) { i ->
+            var sum = 0; var count = 0
+            for (uy in outH / 6 until outH * 5 / 6 step 4) { sum += luma(i * outW / 160, uy); count++ }
+            sum.toFloat() / count
+        }
+        val rows = FloatArray(90) { i ->
+            var sum = 0; var count = 0
+            for (ux in outW / 6 until outW * 5 / 6 step 4) { sum += luma(ux, i * outH / 90); count++ }
+            sum.toFloat() / count
+        }
 
-            if (prev == null || prevW != w || prevH != h) return
+        val prevCols = lastProfile
+        val prevRows = lastRows
+        if (prevCols == null || prevRows == null) {
+            lastProfile = cols; lastRows = rows; held = 0
+            return
+        }
+        val dx = VyroMath.profileShift(prevCols, cols, 30)
+        val dy = VyroMath.profileShift(prevRows, rows, 20)
+        // Los movimientos lentos se juntan contra la misma imagen de referencia, así no se pierden
+        if (kotlin.math.abs(dx) < 0.3f && kotlin.math.abs(dy) < 0.3f && ++held < 10) return
+        lastProfile = cols; lastRows = rows; held = 0
+        // ~65° de campo horizontal y ~39° vertical en una cámara trasera común
+        if (kotlin.math.abs(dx) >= 0.3f) flowYaw -= dx * (65f / 160f)
+        if (kotlin.math.abs(dy) >= 0.3f) flowPitch -= dy * (39f / 90f)
+    }
 
-            // FIX: rango de búsqueda ±20 px (antes ±4)
-            var dxSum = 0f; var dySum = 0f; var count = 0
-            val step = 12
-            val search = 20
+    private var lastScan = 0L
 
-            for (y in h / 4 until h * 3 / 4 step step) {
-                for (x in w / 4 until w * 3 / 4 step step) {
-                    if (x + step >= w || y + step >= h) continue
-                    var bestX = 0; var bestY = 0; var bestDiff = Int.MAX_VALUE
-                    for (sy in -search..search) for (sx in -search..search) {
-                        val px = x + sx; val py = y + sy
-                        if (px < 0 || py < 0 || px + step >= w || py + step >= h) continue
-                        var diff = 0
-                        for (by in 0 until step step 4) for (bx in 0 until step step 4) {
-                            diff += abs(luma[(y + by) * w + (x + bx)].toInt() - prev[(py + by) * w + (px + bx)].toInt())
-                        }
-                        if (diff < bestDiff) { bestDiff = diff; bestX = sx; bestY = sy }
-                    }
-                    dxSum += bestX; dySum += bestY; count++
+    /** Reduce la imagen (ya derecha) a 32x18 colores y marca cuáles son piso. */
+    private fun analyzeFloor(image: ImageProxy) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastScan < 200) return
+        lastScan = now
+        val w = image.width; val h = image.height
+        val plane = image.planes[0]
+        val buf = plane.buffer
+        val rot = image.imageInfo.rotationDegrees
+        val sideways = rot == 90 || rot == 270
+        val outW = if (sideways) h else w
+        val outH = if (sideways) w else h
+        val cols = 32; val rows = 18
+        val rgb = FloatArray(cols * rows * 3)
+        for (row in 0 until rows) for (col in 0 until cols) {
+            var r = 0; var g = 0; var b = 0
+            for (j in 0 until 4) for (i in 0 until 4) {
+                val ux = (col * 4 + i) * outW / (cols * 4)
+                val uy = (row * 4 + j) * outH / (rows * 4)
+                val x: Int; val y: Int
+                when (rot) {
+                    90 -> { x = uy; y = h - 1 - ux }
+                    180 -> { x = w - 1 - ux; y = h - 1 - uy }
+                    270 -> { x = w - 1 - uy; y = ux }
+                    else -> { x = ux; y = uy }
                 }
+                val o = y * plane.rowStride + x * plane.pixelStride
+                r += buf.get(o).toInt() and 0xFF
+                g += buf.get(o + 1).toInt() and 0xFF
+                b += buf.get(o + 2).toInt() and 0xFF
             }
-            if (count > 5) {
-                val dx = dxSum / count; val dy = dySum / count
-                // Suavizado exponencial para que no tiemble
-                flowYaw = flowYaw * 0.8f + (-dx * 0.10f) * 0.2f
-                flowPitch = flowPitch * 0.8f + (-dy * 0.10f) * 0.2f
-                flowPitch = flowPitch.coerceIn(-80f, 80f)
-                hasFlow = true
-            }
-        } catch (_: Exception) {}
+            val k = (row * cols + col) * 3
+            rgb[k] = r / 16f; rgb[k + 1] = g / 16f; rgb[k + 2] = b / 16f
+        }
+        renderer.floorScan.set(VyroMath.floorMask(rgb, cols, rows))
     }
 
     fun stop() {
+        active = false
+        renderer.onSurfaceReady = null
         try { provider?.unbindAll() } catch (_: Exception) {}
-        try { surface?.release() } catch (_: Exception) {}
-        surface = null
-        started = false
-        lastLuma = null
-        hasFlow = false
+        lastProfile = null
+    }
+
+    fun close() {
+        stop()
+        analysisExecutor.execute { handTracker.close() }
+        analysisExecutor.shutdown()
     }
 }
