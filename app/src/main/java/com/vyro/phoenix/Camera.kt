@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
+import android.util.Size
 import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
@@ -17,11 +18,11 @@ class Camera(private val ctx: Context, private val renderer: Renderer) {
 
     private var provider: ProcessCameraProvider? = null
     private val executor = Executors.newSingleThreadExecutor()
-    private var surfaceTexture: SurfaceTexture? = null
     private var surface: Surface? = null
     private var started = false
 
     fun isReady(): Boolean = started
+    fun frames(): Int = renderer.camFrames
 
     fun start() {
         if (ActivityCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA)
@@ -41,13 +42,16 @@ class Camera(private val ctx: Context, private val renderer: Renderer) {
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ bind() }, 200)
             return
         }
-        surfaceTexture = st
+        surface?.release()
         surface = Surface(st)
 
-        val preview = Preview.Builder().build()
-        preview.setSurfaceProvider { request ->
+        val preview = Preview.Builder()
+            .setTargetResolution(Size(1280, 720))
+            .build()
+
+        preview.setSurfaceProvider(executor) { request ->
             val s = surface
-            if (s != null) {
+            if (s != null && s.isValid) {
                 request.provideSurface(s, executor) { }
             } else {
                 request.willNotProvideSurface()
@@ -67,7 +71,6 @@ class Camera(private val ctx: Context, private val renderer: Renderer) {
         try { provider?.unbindAll() } catch (_: Exception) {}
         surface?.release()
         surface = null
-        surfaceTexture = null
         started = false
     }
 }
