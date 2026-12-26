@@ -20,6 +20,7 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -29,6 +30,7 @@ class Renderer : GLSurfaceView.Renderer {
     @Volatile var sensorProvider: (() -> Sensors?)? = null
     @Volatile var cameraProvider: (() -> Camera?)? = null
     @Volatile var surfaceTexture: SurfaceTexture? = null
+    @Volatile var onSurfaceReady: (() -> Unit)? = null
     @Volatile var camTexture: Int = 0
     @Volatile var camReady: Boolean = false
     @Volatile var camFrames: Int = 0
@@ -180,15 +182,15 @@ class Renderer : GLSurfaceView.Renderer {
 
     fun toggleGame() {
         if (!hasFloor) {
-            onMessage?.invoke("Primero tocá Escanear")
-            return
+            scanMode = true
+            hasFloor = true
         }
         gameMode = !gameMode
         if (gameMode) {
             spawnTrash()
             score = 0
             onScore?.invoke(0)
-            onMessage?.invoke("Juego iniciado: tocá la basura en el piso")
+            onMessage?.invoke("Juego iniciado: mirá la basura para limpiarla")
         } else {
             onMessage?.invoke("Juego detenido")
         }
@@ -221,6 +223,9 @@ class Renderer : GLSurfaceView.Renderer {
                 camFrames++
             }, Handler(Looper.getMainLooper()))
         }
+
+        onSurfaceReady?.invoke()
+        onSurfaceReady = null
 
         progCam = buildProgram(
             """
@@ -463,6 +468,52 @@ class Renderer : GLSurfaceView.Renderer {
         }
 
         if (gameMode) {
+            // Raycast central para limpiar basura
+            val nx = 0f
+            val ny = 0f
+            Matrix.setIdentityM(view, 0)
+            Matrix.rotateM(view, 0, -totalPitch, 1f, 0f, 0f)
+            Matrix.rotateM(view, 0, -totalYaw, 0f, 1f, 0f)
+            Matrix.setIdentityM(model, 0)
+            Matrix.multiplyMM(tmp, 0, view, 0, model, 0)
+            Matrix.multiplyMM(mvp, 0, proj, 0, tmp, 0)
+
+            val inv = FloatArray(16)
+            if (Matrix.invertM(inv, 0, mvp, 0)) {
+                val near = floatArrayOf(nx, ny, -1f, 1f)
+                val far = floatArrayOf(nx, ny, 1f, 1f)
+                val wNear = FloatArray(4)
+                val wFar = FloatArray(4)
+                Matrix.multiplyMV(wNear, 0, inv, 0, near, 0)
+                Matrix.multiplyMV(wFar, 0, inv, 0, far, 0)
+                val ox = wNear[0] / wNear[3]
+                val oy = wNear[1] / wNear[3]
+                val oz = wNear[2] / wNear[3]
+                val fx = wFar[0] / wFar[3]
+                val fy = wFar[1] / wFar[3]
+                val fz = wFar[2] / wFar[3]
+                var dx = fx - ox
+                var dy = fy - oy
+                var dz = fz - oz
+                val len = sqrt((dx * dx + dy * dy + dz * dz).toDouble()).toFloat()
+                if (len > 0f) { dx /= len; dy /= len; dz /= len }
+
+                if (abs(dy) > 1e-5f) {
+                    val t = (floorY - oy) / dy
+                    if (t > 0f) {
+                        val hx = ox + dx * t
+                        val hz = oz + dz * t
+                        val hit = trash.firstOrNull { hypot((hx - it.x).toDouble(), (hz - it.z).toDouble()) < 0.35 }
+                        if (hit != null) {
+                            trash.remove(hit)
+                            score++
+                            onScore?.invoke(score)
+                            onMessage?.invoke("+1 basura")
+                        }
+                    }
+                }
+            }
+
             GLES20.glUseProgram(progColor)
             GLES20.glEnable(GLES20.GL_BLEND)
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
@@ -579,9 +630,8 @@ class Renderer : GLSurfaceView.Renderer {
         val len = sqrt((dx * dx + dy * dy + dz * dz).toDouble()).toFloat()
         if (len > 0f) { dx /= len; dy /= len; dz /= len }
 
-        // Dock
         val dzPlane = dockCenter[2]
-        if (kotlin.math.abs(dz) > 1e-5f) {
+        if (abs(dz) > 1e-5f) {
             val t = (dzPlane - oz) / dz
             if (t > 0f) {
                 val hitX = ox + dx * t
@@ -599,22 +649,6 @@ class Renderer : GLSurfaceView.Renderer {
                             return
                         }
                     }
-                }
-            }
-        }
-
-        // Juego: piso
-        if (gameMode && kotlin.math.abs(dy) > 1e-5f) {
-            val t = (floorY - oy) / dy
-            if (t > 0f) {
-                val hx = ox + dx * t
-                val hz = oz + dz * t
-                val hit = trash.firstOrNull { hypot((hx - it.x).toDouble(), (hz - it.z).toDouble()) < 0.45 }
-                if (hit != null) {
-                    trash.remove(hit)
-                    score++
-                    onScore?.invoke(score)
-                    onMessage?.invoke("+1 basura")
                 }
             }
         }
