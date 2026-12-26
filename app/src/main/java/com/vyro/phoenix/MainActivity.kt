@@ -34,32 +34,43 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.systemBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        try {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                hide(WindowInsetsCompat.Type.systemBars())
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+
+            setContentView(R.layout.activity_main)
+
+            glView = findViewById(R.id.gl)
+            clock = findViewById(R.id.clock)
+            dock = findViewById(R.id.dock)
+            findViewById<Button>(R.id.cfgBtn).setOnClickListener { openCfg() }
+
+            buildDock()
+
+            sensors = Sensors(this)
+            camera = Camera(this, glView.renderer)
+            glView.renderer.sensorProvider = { sensors }
+
+            if (ActivityCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 1)
+            }
+
+            clockHandler.post(clockTick)
+        } catch (t: Throwable) {
+            // Si algo falla en onCreate, mostrar el error en pantalla en vez de crashear
+            val tv = TextView(this)
+            tv.text = "ERROR AL INICIAR:\n${t.javaClass.simpleName}\n${t.message}\n\n${t.stackTrace.take(6).joinToString("\n")}"
+            tv.textSize = 14f
+            tv.setPadding(32, 32, 32, 32)
+            tv.setBackgroundColor(0xFF500000.toInt())
+            tv.setTextColor(0xFFFFFFFF.toInt())
+            setContentView(tv)
         }
-
-        setContentView(R.layout.activity_main)
-
-        glView = findViewById(R.id.gl)
-        clock = findViewById(R.id.clock)
-        dock = findViewById(R.id.dock)
-        findViewById<Button>(R.id.cfgBtn).setOnClickListener { openCfg() }
-
-        buildDock()
-
-        sensors = Sensors(this)
-        camera = Camera(this, glView.renderer)
-        glView.renderer.sensorProvider = { sensors }
-
-        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
-            != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 1)
-        }
-
-        clockHandler.post(clockTick)
     }
 
     private fun buildDock() {
