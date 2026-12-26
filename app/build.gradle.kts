@@ -11,8 +11,8 @@ android {
         applicationId = "com.vyro.phoenix"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.1 Beta"
+        versionCode = 6
+        versionName = "0.2.0 Beta"
     }
 
     signingConfigs {
@@ -48,4 +48,5 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.3.4")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    implementation("com.google.mediapipe:tasks-vision:0.10.14")
 }
