@@ -40,6 +40,7 @@ class Renderer : GLSurfaceView.Renderer {
     var onScore: ((Int) -> Unit)? = null
 
     var forceFlow = false
+    var stereoMode = false
 
     private val proj = FloatArray(16)
     private val view = FloatArray(16)
@@ -87,8 +88,9 @@ class Renderer : GLSurfaceView.Renderer {
     private var gameMode = false
     private var score = 0
 
-    private data class Trash(val x: Float, val z: Float)
+    private data class Trash(val x: Float, val z: Float, var dirty: Boolean = true)
     private val trash = ArrayList<Trash>()
+    private var cleanTimer = 0f
 
     private val bgQuad: FloatBuffer = ByteBuffer.allocateDirect(4 * 4 * 2 * 4)
         .order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
@@ -103,12 +105,7 @@ class Renderer : GLSurfaceView.Renderer {
 
     private val floorQuad: FloatBuffer = ByteBuffer.allocateDirect(4 * 3 * 4)
         .order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
-            put(floatArrayOf(
-                -4f, 0f, -4f,
-                 4f, 0f, -4f,
-                -4f, 0f,  1f,
-                 4f, 0f,  1f
-            ))
+            put(floatArrayOf(-4f,0f,-4f, 4f,0f,-4f, -4f,0f,1f, 4f,0f,1f))
             position(0)
         }
 
@@ -129,18 +126,9 @@ class Renderer : GLSurfaceView.Renderer {
     private val smallCubeVerts: FloatBuffer by lazy {
         val s = 0.16f
         val v = floatArrayOf(
-            -s,-s,-s,  s,-s,-s,
-             s,-s,-s,  s, s,-s,
-             s, s,-s, -s, s,-s,
-            -s, s,-s, -s,-s,-s,
-            -s,-s, s,  s,-s, s,
-             s,-s, s,  s, s, s,
-             s, s, s, -s, s, s,
-            -s, s, s, -s,-s, s,
-            -s,-s,-s, -s,-s, s,
-             s,-s,-s,  s,-s, s,
-            -s, s,-s, -s, s, s,
-             s, s,-s,  s, s, s
+            -s,-s,-s, s,-s,-s, s,-s,-s, s,s,-s, s,s,-s, -s,s,-s, -s,s,-s, -s,-s,-s,
+            -s,-s,s, s,-s,s, s,-s,s, s,s,s, s,s,s, -s,s,s, -s,s,s, -s,-s,s,
+            -s,-s,-s, -s,-s,s, s,-s,-s, s,-s,s, -s,s,-s, -s,s,s, s,s,-s, s,s,s
         )
         val bb = ByteBuffer.allocateDirect(v.size * 4).order(ByteOrder.nativeOrder())
         bb.asFloatBuffer().apply { put(v); position(0) }
@@ -161,47 +149,43 @@ class Renderer : GLSurfaceView.Renderer {
     private var viewH = 1
 
     fun setFloorY(y: Float) { floorY = y }
+    fun setStereo(v: Boolean) { stereoMode = v }
+
     fun resetScan() {
-        scanMode = false
-        hasFloor = false
-        gameMode = false
-        trash.clear()
-        score = 0
-        onScore?.invoke(0)
+        scanMode = false; hasFloor = false; gameMode = false
+        trash.clear(); score = 0; onScore?.invoke(0)
     }
 
     fun toggleScan() {
         scanMode = !scanMode
-        if (scanMode) {
-            hasFloor = true
-            onMessage?.invoke("Escaneando piso...")
-        } else {
-            onMessage?.invoke("Piso guardado")
-        }
+        if (scanMode) { hasFloor = true; onMessage?.invoke("Escaneando piso automáticamente...") }
+        else onMessage?.invoke("Piso escaneado y guardado")
     }
 
     fun toggleGame() {
-        if (!hasFloor) {
-            scanMode = true
-            hasFloor = true
-        }
+        if (!hasFloor) { hasFloor = true; scanMode = true }
         gameMode = !gameMode
         if (gameMode) {
-            spawnTrash()
-            score = 0
-            onScore?.invoke(0)
-            onMessage?.invoke("Juego iniciado: mirá la basura para limpiarla")
-        } else {
-            onMessage?.invoke("Juego detenido")
-        }
+            spawnTrashZones()
+            score = 0; onScore?.invoke(0)
+            onMessage?.invoke("Zonas de basura marcadas: mirá y limpiá")
+        } else onMessage?.invoke("Juego detenido")
     }
 
-    private fun spawnTrash() {
+    private fun spawnTrashZones() {
         trash.clear()
-        for (i in 0 until 10) {
-            val x = Random.nextFloat() * 4f - 2f
-            val z = -1.5f - Random.nextFloat() * 3f
-            trash.add(Trash(x, z))
+        // 3 zonas donde se concentra la mayor parte de la basura
+        val centers = listOf(
+            Pair(-1.2f, -2.2f),
+            Pair(0.6f, -2.8f),
+            Pair(-0.4f, -3.6f)
+        )
+        for ((cx, cz) in centers) {
+            for (i in 0 until 3) {
+                val x = cx + (Random.nextFloat() - 0.5f) * 0.7f
+                val z = cz + (Random.nextFloat() - 0.5f) * 0.7f
+                trash.add(Trash(x, z, true))
+            }
         }
     }
 
@@ -218,6 +202,7 @@ class Renderer : GLSurfaceView.Renderer {
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
 
         surfaceTexture = SurfaceTexture(camTexture).apply {
+            setDefaultBufferSize(1280, 720)
             setOnFrameAvailableListener({
                 camReady = true
                 camFrames++
@@ -245,7 +230,15 @@ class Renderer : GLSurfaceView.Renderer {
             varying vec2 vUv;
             uniform samplerExternalOES uTex;
             void main() {
-                gl_FragColor = texture2D(uTex, vUv);
+                vec2 p = vUv - 0.5;
+                float r2 = dot(p, p);
+                vec2 uv = p * (1.0 + 0.18 * r2) + 0.5;
+                float vig = clamp(1.0 - 0.30 * r2, 0.0, 1.0);
+                if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+                    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+                } else {
+                    gl_FragColor = texture2D(uTex, uv) * vig;
+                }
             }
             """.trimIndent()
         )
@@ -256,44 +249,16 @@ class Renderer : GLSurfaceView.Renderer {
         camTexMatrixHandle = GLES20.glGetUniformLocation(progCam, "uTexMatrix")
 
         progColor = buildProgram(
-            """
-            attribute vec3 aPos;
-            uniform mat4 uMvp;
-            void main() {
-                gl_Position = uMvp * vec4(aPos, 1.0);
-            }
-            """.trimIndent(),
-            """
-            precision mediump float;
-            uniform vec4 uColor;
-            void main() {
-                gl_FragColor = uColor;
-            }
-            """.trimIndent()
+            "attribute vec3 aPos; uniform mat4 uMvp; void main(){ gl_Position = uMvp * vec4(aPos,1.0); }",
+            "precision mediump float; uniform vec4 uColor; void main(){ gl_FragColor = uColor; }"
         )
         colPos = GLES20.glGetAttribLocation(progColor, "aPos")
         colMvp = GLES20.glGetUniformLocation(progColor, "uMvp")
         colColor = GLES20.glGetUniformLocation(progColor, "uColor")
 
         progTex = buildProgram(
-            """
-            attribute vec3 aPos;
-            attribute vec2 aUv;
-            varying vec2 vUv;
-            uniform mat4 uMvp;
-            void main() {
-                vUv = aUv;
-                gl_Position = uMvp * vec4(aPos, 1.0);
-            }
-            """.trimIndent(),
-            """
-            precision mediump float;
-            varying vec2 vUv;
-            uniform sampler2D uTex;
-            void main() {
-                gl_FragColor = texture2D(uTex, vUv);
-            }
-            """.trimIndent()
+            "attribute vec3 aPos; attribute vec2 aUv; varying vec2 vUv; uniform mat4 uMvp; void main(){ vUv=aUv; gl_Position=uMvp*vec4(aPos,1.0); }",
+            "precision mediump float; varying vec2 vUv; uniform sampler2D uTex; void main(){ gl_FragColor=texture2D(uTex,vUv); }"
         )
         texPos = GLES20.glGetAttribLocation(progTex, "aPos")
         texUv = GLES20.glGetAttribLocation(progTex, "aUv")
@@ -307,68 +272,47 @@ class Renderer : GLSurfaceView.Renderer {
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
-        viewW = width
-        viewH = height
+        viewW = width; viewH = height
         GLES20.glViewport(0, 0, width, height)
         val aspect = width.toFloat() / height.toFloat()
         Matrix.perspectiveM(proj, 0, 75f, aspect, 0.1f, 100f)
     }
 
     private fun rebuildDockBitmap() {
-        val w = 1024
-        val h = 220
+        val w = 1024; val h = 220
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val cv = Canvas(bmp)
         cv.drawColor(Color.TRANSPARENT)
-
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 20, 20, 34) }
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 3f
-            color = Color.argb(110, 255, 255, 255)
+            style = Paint.Style.STROKE; strokeWidth = 3f; color = Color.argb(110, 255, 255, 255)
         }
-        cv.drawRoundRect(RectF(4f, 4f, w - 4f, h - 4f), 100f, 100f, bgPaint)
-        cv.drawRoundRect(RectF(4f, 4f, w - 4f, h - 4f), 100f, 100f, strokePaint)
-
+        cv.drawRoundRect(RectF(4f,4f,w-4f,h-4f), 100f, 100f, bgPaint)
+        cv.drawRoundRect(RectF(4f,4f,w-4f,h-4f), 100f, 100f, strokePaint)
         dockRects.clear()
         val count = dockLabels.size
         val slotW = (w - 40f) / count
         val cy = h * 0.42f
         val radius = h * 0.27f
-
-        val circleFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(55, 255, 255, 255) }
+        val circleFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(55,255,255,255) }
         val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.DEFAULT_BOLD
-            textSize = radius * 1.05f
+            color = Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD; textSize = radius * 1.05f
         }
         val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(210, 255, 255, 255)
-            textAlign = Paint.Align.CENTER
-            textSize = h * 0.12f
+            color = Color.argb(210,255,255,255); textAlign = Paint.Align.CENTER; textSize = h * 0.12f
         }
-
         for (i in 0 until count) {
             val cx = 20f + slotW * (i + 0.5f)
             cv.drawCircle(cx, cy, radius, circleFill)
             cv.drawCircle(cx, cy, radius, strokePaint)
-
-            val icon = dockIcons[i]
             val fm = iconPaint.fontMetrics
-            val iconY = cy - (fm.ascent + fm.descent) / 2f
-            cv.drawText(icon, cx, iconY, iconPaint)
-
+            cv.drawText(dockIcons[i], cx, cy - (fm.ascent + fm.descent) / 2f, iconPaint)
             cv.drawText(dockLabels[i], cx, h * 0.88f, labelPaint)
-
             val left = (20f + slotW * i) / w
             val right = (20f + slotW * (i + 1)) / w
             dockRects.add(RectF(left, 0.2f, right, 0.95f))
         }
-
-        dockBitmap?.recycle()
-        dockBitmap = bmp
-        dockTexDirty = false
+        dockBitmap?.recycle(); dockBitmap = bmp; dockTexDirty = false
     }
 
     private fun uploadDockTex() {
@@ -385,36 +329,53 @@ class Renderer : GLSurfaceView.Renderer {
         val s = sensorProvider?.invoke()
         val c = cameraProvider?.invoke()
 
-        if (s != null) {
-            sensorYaw = s.yaw
-            sensorPitch = s.pitch
-        }
-
+        if (s != null) { sensorYaw = s.yaw; sensorPitch = s.pitch }
         val useFlow = forceFlow || (s != null && !s.hasGyro)
         if (useFlow && c != null && c.hasFlowData()) {
-            sensorYaw = c.getFlowYaw()
-            sensorPitch = c.getFlowPitch()
+            sensorYaw = c.getFlowYaw(); sensorPitch = c.getFlowPitch()
         }
 
-        if (dockTexDirty) {
-            rebuildDockBitmap()
-            uploadDockTex()
-        }
+        if (dockTexDirty) { rebuildDockBitmap(); uploadDockTex() }
 
         surfaceTexture?.let { st ->
             try {
-                if (camReady) {
-                    st.updateTexImage()
-                    st.getTransformMatrix(camTexMatrix)
-                }
-            } catch (_: Exception) { }
+                if (camReady) { st.updateTexImage(); st.getTransformMatrix(camTexMatrix) }
+            } catch (_: Exception) {}
         }
 
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
+        val totalYaw = sensorYaw + touchYaw
+        val totalPitch = (sensorPitch + touchPitch).coerceIn(-80f, 80f)
+
+        // Auto-limpieza mirando al centro si el juego está activo
+        if (gameMode) {
+            cleanTimer += 1f / 60f
+            if (cleanTimer > 0.35f) {
+                cleanTimer = 0f
+                cleanAtCenter(totalYaw, totalPitch)
+            }
+        }
+
+        if (stereoMode) {
+            drawEye(0, totalYaw, totalPitch)
+            drawEye(1, totalYaw, totalPitch)
+        } else {
+            drawEye(-1, totalYaw, totalPitch)
+        }
+    }
+
+    private fun drawEye(eye: Int, totalYaw: Float, totalPitch: Float) {
+        if (stereoMode) {
+            val half = viewW / 2
+            GLES20.glViewport(if (eye == 0) 0 else half, 0, half, viewH)
+        } else {
+            GLES20.glViewport(0, 0, viewW, viewH)
+        }
+
+        // 1) Cámara fondo: identidad (arregla el bug de recorte por perspectiva)
         if (camReady && camTexture != 0) {
-            Matrix.setIdentityM(model, 0)
-            Matrix.multiplyMM(tmp, 0, proj, 0, model, 0)
+            Matrix.setIdentityM(tmp, 0)
             GLES20.glUseProgram(progCam)
             GLES20.glUniformMatrix4fv(camMvp, 1, false, tmp, 0)
             GLES20.glUniformMatrix4fv(camTexMatrixHandle, 1, false, camTexMatrix, 0)
@@ -432,13 +393,12 @@ class Renderer : GLSurfaceView.Renderer {
             GLES20.glDisableVertexAttribArray(camUv)
         }
 
-        val totalYaw = sensorYaw + touchYaw
-        val totalPitch = (sensorPitch + touchPitch).coerceIn(-80f, 80f)
+        // 2) Vista
         Matrix.setIdentityM(view, 0)
+        if (stereoMode) Matrix.translateM(view, 0, if (eye == 0) -0.032f else 0.032f, 0f, 0f)
         Matrix.rotateM(view, 0, -totalPitch, 1f, 0f, 0f)
         Matrix.rotateM(view, 0, -totalYaw, 0f, 1f, 0f)
 
-        // Piso / escaneo / juego
         if (scanMode || gameMode) {
             Matrix.setIdentityM(model, 0)
             Matrix.translateM(model, 0, 0f, floorY, 0f)
@@ -450,79 +410,32 @@ class Renderer : GLSurfaceView.Renderer {
             GLES20.glEnable(GLES20.GL_BLEND)
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
 
-            GLES20.glUniform4f(colColor, 0f, 0.9f, 0.4f, 0.10f)
+            GLES20.glUniform4f(colColor, 0f, 0.85f, 0.4f, 0.10f)
             floorQuad.position(0)
             GLES20.glEnableVertexAttribArray(colPos)
             GLES20.glVertexAttribPointer(colPos, 3, GLES20.GL_FLOAT, false, 12, floorQuad)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-            if (scanMode) {
-                GLES20.glUniform4f(colColor, 0.1f, 1f, 0.5f, 0.85f)
-                gridVerts.position(0)
-                GLES20.glVertexAttribPointer(colPos, 3, GLES20.GL_FLOAT, false, 12, gridVerts)
-                GLES20.glDrawArrays(GLES20.GL_LINES, 0, gridVerts.capacity() / 3)
-            }
+            GLES20.glUniform4f(colColor, 0.1f, 1f, 0.5f, 0.80f)
+            gridVerts.position(0)
+            GLES20.glVertexAttribPointer(colPos, 3, GLES20.GL_FLOAT, false, 12, gridVerts)
+            GLES20.glDrawArrays(GLES20.GL_LINES, 0, gridVerts.capacity() / 3)
 
             GLES20.glDisableVertexAttribArray(colPos)
             GLES20.glDisable(GLES20.GL_BLEND)
         }
 
         if (gameMode) {
-            // Raycast central para limpiar basura
-            val nx = 0f
-            val ny = 0f
-            Matrix.setIdentityM(view, 0)
-            Matrix.rotateM(view, 0, -totalPitch, 1f, 0f, 0f)
-            Matrix.rotateM(view, 0, -totalYaw, 0f, 1f, 0f)
-            Matrix.setIdentityM(model, 0)
-            Matrix.multiplyMM(tmp, 0, view, 0, model, 0)
-            Matrix.multiplyMM(mvp, 0, proj, 0, tmp, 0)
-
-            val inv = FloatArray(16)
-            if (Matrix.invertM(inv, 0, mvp, 0)) {
-                val near = floatArrayOf(nx, ny, -1f, 1f)
-                val far = floatArrayOf(nx, ny, 1f, 1f)
-                val wNear = FloatArray(4)
-                val wFar = FloatArray(4)
-                Matrix.multiplyMV(wNear, 0, inv, 0, near, 0)
-                Matrix.multiplyMV(wFar, 0, inv, 0, far, 0)
-                val ox = wNear[0] / wNear[3]
-                val oy = wNear[1] / wNear[3]
-                val oz = wNear[2] / wNear[3]
-                val fx = wFar[0] / wFar[3]
-                val fy = wFar[1] / wFar[3]
-                val fz = wFar[2] / wFar[3]
-                var dx = fx - ox
-                var dy = fy - oy
-                var dz = fz - oz
-                val len = sqrt((dx * dx + dy * dy + dz * dz).toDouble()).toFloat()
-                if (len > 0f) { dx /= len; dy /= len; dz /= len }
-
-                if (abs(dy) > 1e-5f) {
-                    val t = (floorY - oy) / dy
-                    if (t > 0f) {
-                        val hx = ox + dx * t
-                        val hz = oz + dz * t
-                        val hit = trash.firstOrNull { hypot((hx - it.x).toDouble(), (hz - it.z).toDouble()) < 0.35 }
-                        if (hit != null) {
-                            trash.remove(hit)
-                            score++
-                            onScore?.invoke(score)
-                            onMessage?.invoke("+1 basura")
-                        }
-                    }
-                }
-            }
-
             GLES20.glUseProgram(progColor)
             GLES20.glEnable(GLES20.GL_BLEND)
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-            GLES20.glUniform4f(colColor, 1f, 0.55f, 0.1f, 1f)
+            GLES20.glUniform4f(colColor, 1f, 0.35f, 0.15f, 1f)
             smallCubeVerts.position(0)
             GLES20.glEnableVertexAttribArray(colPos)
             GLES20.glVertexAttribPointer(colPos, 3, GLES20.GL_FLOAT, false, 12, smallCubeVerts)
 
             for (t in trash) {
+                if (!t.dirty) continue
                 Matrix.setIdentityM(model, 0)
                 Matrix.translateM(model, 0, t.x, floorY + 0.18f, t.z)
                 Matrix.multiplyMM(tmp, 0, view, 0, model, 0)
@@ -549,7 +462,6 @@ class Renderer : GLSurfaceView.Renderer {
 
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-
         dockQuad.position(0)
         GLES20.glEnableVertexAttribArray(texPos)
         GLES20.glVertexAttribPointer(texPos, 3, GLES20.GL_FLOAT, false, 20, dockQuad)
@@ -562,93 +474,91 @@ class Renderer : GLSurfaceView.Renderer {
         GLES20.glDisable(GLES20.GL_BLEND)
     }
 
-    private var lastX = 0f
-    private var lastY = 0f
-    private var downX = 0f
-    private var downY = 0f
-    private var moved = false
-
-    fun onTouch(e: MotionEvent) {
-        when (e.action) {
-            MotionEvent.ACTION_DOWN -> {
-                lastX = e.x
-                lastY = e.y
-                downX = e.x
-                downY = e.y
-                moved = false
-            }
-            MotionEvent.ACTION_MOVE -> {
-                val dx = e.x - lastX
-                val dy = e.y - lastY
-                if (hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > 16.0) {
-                    moved = true
-                    touchYaw -= dx * 0.15f
-                    touchPitch -= dy * 0.15f
-                    touchPitch = touchPitch.coerceIn(-80f, 80f)
-                }
-                lastX = e.x
-                lastY = e.y
-            }
-            MotionEvent.ACTION_UP -> {
-                if (!moved) handleTap(e.x, e.y)
-            }
-        }
-    }
-
-    private fun handleTap(x: Float, y: Float) {
-        val nx = (x / viewW.toFloat()) * 2f - 1f
-        val ny = 1f - (y / viewH.toFloat()) * 2f
-
-        val totalYaw = sensorYaw + touchYaw
-        val totalPitch = (sensorPitch + touchPitch).coerceIn(-80f, 80f)
-
+    private fun cleanAtCenter(totalYaw: Float, totalPitch: Float) {
         Matrix.setIdentityM(view, 0)
         Matrix.rotateM(view, 0, -totalPitch, 1f, 0f, 0f)
         Matrix.rotateM(view, 0, -totalYaw, 0f, 1f, 0f)
         Matrix.setIdentityM(model, 0)
         Matrix.multiplyMM(tmp, 0, view, 0, model, 0)
         Matrix.multiplyMM(mvp, 0, proj, 0, tmp, 0)
-
         val inv = FloatArray(16)
         if (!Matrix.invertM(inv, 0, mvp, 0)) return
-
-        val near = floatArrayOf(nx, ny, -1f, 1f)
-        val far = floatArrayOf(nx, ny, 1f, 1f)
-        val wNear = FloatArray(4)
-        val wFar = FloatArray(4)
+        val near = floatArrayOf(0f, 0f, -1f, 1f)
+        val far = floatArrayOf(0f, 0f, 1f, 1f)
+        val wNear = FloatArray(4); val wFar = FloatArray(4)
         Matrix.multiplyMV(wNear, 0, inv, 0, near, 0)
         Matrix.multiplyMV(wFar, 0, inv, 0, far, 0)
-        val ox = wNear[0] / wNear[3]
-        val oy = wNear[1] / wNear[3]
-        val oz = wNear[2] / wNear[3]
-        val fx = wFar[0] / wFar[3]
-        val fy = wFar[1] / wFar[3]
-        val fz = wFar[2] / wFar[3]
-        var dx = fx - ox
-        var dy = fy - oy
-        var dz = fz - oz
-        val len = sqrt((dx * dx + dy * dy + dz * dz).toDouble()).toFloat()
+        val ox = wNear[0] / wNear[3]; val oy = wNear[1] / wNear[3]; val oz = wNear[2] / wNear[3]
+        val fx = wFar[0] / wFar[3]; val fy = wFar[1] / wFar[3]; val fz = wFar[2] / wFar[3]
+        var dx = fx - ox; var dy = fy - oy; var dz = fz - oz
+        val len = sqrt((dx*dx + dy*dy + dz*dz).toDouble()).toFloat()
         if (len > 0f) { dx /= len; dy /= len; dz /= len }
+        if (abs(dy) < 1e-5f) return
+        val t = (floorY - oy) / dy
+        if (t <= 0f) return
+        val hx = ox + dx * t
+        val hz = oz + dz * t
+        val hit = trash.firstOrNull { it.dirty && hypot((hx - it.x).toDouble(), (hz - it.z).toDouble()) < 0.38 }
+        if (hit != null) {
+            hit.dirty = false
+            score++
+            onScore?.invoke(score)
+            onMessage?.invoke("Zona limpia (+1)")
+        }
+    }
 
+    private var lastX = 0f; private var lastY = 0f; private var downX = 0f; private var downY = 0f; private var moved = false
+
+    fun onTouch(e: MotionEvent) {
+        when (e.action) {
+            MotionEvent.ACTION_DOWN -> { lastX = e.x; lastY = e.y; downX = e.x; downY = e.y; moved = false }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = e.x - lastX; val dy = e.y - lastY
+                if (hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > 16.0) {
+                    moved = true
+                    touchYaw -= dx * 0.15f
+                    touchPitch -= dy * 0.15f
+                    touchPitch = touchPitch.coerceIn(-80f, 80f)
+                }
+                lastX = e.x; lastY = e.y
+            }
+            MotionEvent.ACTION_UP -> if (!moved) handleTap(e.x, e.y)
+        }
+    }
+
+    private fun handleTap(x: Float, y: Float) {
+        val nx = (x / viewW.toFloat()) * 2f - 1f
+        val ny = 1f - (y / viewH.toFloat()) * 2f
+        val totalYaw = sensorYaw + touchYaw
+        val totalPitch = (sensorPitch + touchPitch).coerceIn(-80f, 80f)
+        Matrix.setIdentityM(view, 0)
+        Matrix.rotateM(view, 0, -totalPitch, 1f, 0f, 0f)
+        Matrix.rotateM(view, 0, -totalYaw, 0f, 1f, 0f)
+        Matrix.setIdentityM(model, 0)
+        Matrix.multiplyMM(tmp, 0, view, 0, model, 0)
+        Matrix.multiplyMM(mvp, 0, proj, 0, tmp, 0)
+        val inv = FloatArray(16)
+        if (!Matrix.invertM(inv, 0, mvp, 0)) return
+        val near = floatArrayOf(nx, ny, -1f, 1f); val far = floatArrayOf(nx, ny, 1f, 1f)
+        val wNear = FloatArray(4); val wFar = FloatArray(4)
+        Matrix.multiplyMV(wNear, 0, inv, 0, near, 0)
+        Matrix.multiplyMV(wFar, 0, inv, 0, far, 0)
+        val ox = wNear[0]/wNear[3]; val oy = wNear[1]/wNear[3]; val oz = wNear[2]/wNear[3]
+        val fx = wFar[0]/wFar[3]; val fy = wFar[1]/wFar[3]; val fz = wFar[2]/wFar[3]
+        var dx = fx-ox; var dy = fy-oy; var dz = fz-oz
+        val len = sqrt((dx*dx+dy*dy+dz*dz).toDouble()).toFloat()
+        if (len > 0f) { dx/=len; dy/=len; dz/=len }
         val dzPlane = dockCenter[2]
         if (abs(dz) > 1e-5f) {
             val t = (dzPlane - oz) / dz
             if (t > 0f) {
-                val hitX = ox + dx * t
-                val hitY = oy + dy * t
-                val left = dockCenter[0] - dockWidthWorld / 2f
-                val right = dockCenter[0] + dockWidthWorld / 2f
-                val bottom = dockCenter[1] - dockHeightWorld / 2f
-                val top = dockCenter[1] + dockHeightWorld / 2f
+                val hitX = ox + dx * t; val hitY = oy + dy * t
+                val left = dockCenter[0] - dockWidthWorld/2f; val right = dockCenter[0] + dockWidthWorld/2f
+                val bottom = dockCenter[1] - dockHeightWorld/2f; val top = dockCenter[1] + dockHeightWorld/2f
                 if (hitX in left..right && hitY in bottom..top) {
                     val u = (hitX - left) / dockWidthWorld
                     val v = 1f - (hitY - bottom) / dockHeightWorld
-                    for (i in dockRects.indices) {
-                        if (dockRects[i].contains(u, v)) {
-                            onDockClick?.invoke(i)
-                            return
-                        }
-                    }
+                    for (i in dockRects.indices) if (dockRects[i].contains(u, v)) { onDockClick?.invoke(i); return }
                 }
             }
         }
@@ -658,16 +568,13 @@ class Renderer : GLSurfaceView.Renderer {
         val v = compile(GLES20.GL_VERTEX_SHADER, vs)
         val f = compile(GLES20.GL_FRAGMENT_SHADER, fs)
         val p = GLES20.glCreateProgram()
-        GLES20.glAttachShader(p, v)
-        GLES20.glAttachShader(p, f)
-        GLES20.glLinkProgram(p)
+        GLES20.glAttachShader(p, v); GLES20.glAttachShader(p, f); GLES20.glLinkProgram(p)
         return p
     }
 
     private fun compile(type: Int, src: String): Int {
         val s = GLES20.glCreateShader(type)
-        GLES20.glShaderSource(s, src)
-        GLES20.glCompileShader(s)
+        GLES20.glShaderSource(s, src); GLES20.glCompileShader(s)
         return s
     }
 }
