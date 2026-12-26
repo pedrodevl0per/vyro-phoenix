@@ -3,7 +3,6 @@ package com.vyro.phoenix
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.SurfaceTexture
 import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -40,6 +39,14 @@ class Camera(private val ctx: Context, private val renderer: Renderer) {
         if (ActivityCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA)
             != PackageManager.PERMISSION_GRANTED) return
 
+        if (renderer.surfaceTexture != null) {
+            bindAsync()
+        } else {
+            renderer.onSurfaceReady = { bindAsync() }
+        }
+    }
+
+    private fun bindAsync() {
         val future = ProcessCameraProvider.getInstance(ctx)
         future.addListener({
             provider = future.get()
@@ -49,11 +56,7 @@ class Camera(private val ctx: Context, private val renderer: Renderer) {
 
     private fun bind() {
         val p = provider ?: return
-        val st = renderer.surfaceTexture
-        if (st == null) {
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ bind() }, 200)
-            return
-        }
+        val st = renderer.surfaceTexture ?: return
 
         try { surface?.release() } catch (_: Exception) {}
         surface = Surface(st)
