@@ -1,156 +1,103 @@
 package com.vyro.phoenix
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.os.SystemClock
 import android.util.Log
 import androidx.camera.core.ImageProxy
-import com.google.mediapipe.framework.image.MediaImageBuilder
+import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
-import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult
 import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
-import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetectorResult
-import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
-import com.google.mediapipe.tasks.components.containers.Detection
 
+/** Todo corre en el hilo de análisis de la cámara. Coordenadas 0..1 con la imagen derecha. */
 class HandTracker(private val context: Context) {
+
+    var onStatus: ((String) -> Unit)? = null
+    @Volatile var detectObjects = false
 
     private var handLandmarker: HandLandmarker? = null
     private var objectDetector: ObjectDetector? = null
-    private var initialized = false
+    private var tried = false
     private var lastTime = 0L
-    private var frameCount = 0
-    private var errors = 0
+    private var frame = 0
 
-    @Volatile private var lastHand: List<NormalizedLandmark>? = null
-    @Volatile private var lastHandRot = 0
-    @Volatile private var lastObjects: List<Detection> = emptyList()
-    @Volatile private var lastObjRot = 0
+    @Volatile var hand: Pair<Float, Float>? = null
+        private set
+    @Volatile var objects: List<Pair<Float, Float>> = emptyList()
+        private set
 
-    fun init() {
-        if (initialized) return
+    private fun base(model: String) =
+        BaseOptions.builder().setModelAssetPath(model).setDelegate(Delegate.CPU).build()
+
+    private fun init() {
+        tried = true
+        val status = StringBuilder()
         try {
-            val base = BaseOptions.builder()
-                .setModelAssetPath("hand_landmarker.task")
-                .setDelegate(Delegate.GPU)
-                .build()
-            val hOpts = HandLandmarker.HandLandmarkerOptions.builder()
-                .setBaseOptions(base)
-                .setRunningMode(RunningMode.VIDEO)
-                .setNumHands(1)
-                .setMinHandDetectionConfidence(0.5f)
-                .setMinTrackingConfidence(0.5f)
-                .build()
-            handLandmarker = HandLandmarker.createFromOptions(context, hOpts)
-
-            val objBase = BaseOptions.builder()
-                .setModelAssetPath("efficientdet_lite0.tflite")
-                .setDelegate(Delegate.GPU)
-                .build()
-            val oOpts = ObjectDetector.ObjectDetectorOptions.builder()
-                .setBaseOptions(objBase)
-                .setRunningMode(RunningMode.VIDEO)
-                .setScoreThreshold(0.35f)
-                .setMaxResults(8)
-                .build()
-            objectDetector = ObjectDetector.createFromOptions(context, oOpts)
-            initialized = true
-            Log.i("VYRO", "HandTracker: modelos cargados OK (GPU)")
-        } catch (e: Throwable) {
-            Log.e("VYRO", "HandTracker GPU falló: ${e.message}")
-            try {
-                val baseCpu = BaseOptions.builder()
-                    .setModelAssetPath("hand_landmarker.task")
-                    .setDelegate(Delegate.CPU)
-                    .build()
-                val hOpts = HandLandmarker.HandLandmarkerOptions.builder()
-                    .setBaseOptions(baseCpu)
+            handLandmarker = HandLandmarker.createFromOptions(
+                context,
+                HandLandmarker.HandLandmarkerOptions.builder()
+                    .setBaseOptions(base("hand_landmarker.task"))
                     .setRunningMode(RunningMode.VIDEO)
                     .setNumHands(1)
+                    .setMinHandDetectionConfidence(0.5f)
+                    .setMinTrackingConfidence(0.5f)
                     .build()
-                handLandmarker = HandLandmarker.createFromOptions(context, hOpts)
-
-                val objCpu = BaseOptions.builder()
-                    .setModelAssetPath("efficientdet_lite0.tflite")
-                    .setDelegate(Delegate.CPU)
-                    .build()
-                val oOpts = ObjectDetector.ObjectDetectorOptions.builder()
-                    .setBaseOptions(objCpu)
-                    .setRunningMode(RunningMode.VIDEO)
-                    .setScoreThreshold(0.35f)
-                    .setMaxResults(8)
-                    .build()
-                objectDetector = ObjectDetector.createFromOptions(context, oOpts)
-                initialized = true
-                Log.i("VYRO", "HandTracker: modelos cargados OK (CPU)")
-            } catch (e2: Throwable) {
-                Log.e("VYRO", "HandTracker CPU falló: ${e2.message}")
-            }
+            )
+            status.append("Manos: OK")
+        } catch (e: Throwable) {
+            Log.e("VYRO", "HandLandmarker", e)
+            status.append("Manos: ERROR ${e.message?.take(80)}")
         }
+        try {
+            objectDetector = ObjectDetector.createFromOptions(
+                context,
+                ObjectDetector.ObjectDetectorOptions.builder()
+                    .setBaseOptions(base("efficientdet_lite0.tflite"))
+                    .setRunningMode(RunningMode.VIDEO)
+                    .setScoreThreshold(0.4f)
+                    .setMaxResults(5)
+                    // El modelo no conoce "basura": solo estos objetos parecidos
+                    .setCategoryAllowlist(listOf("bottle", "cup", "banana", "apple", "orange", "fork", "spoon"))
+                    .build()
+            )
+            status.append(" · Objetos: OK")
+        } catch (e: Throwable) {
+            Log.e("VYRO", "ObjectDetector", e)
+            status.append(" · Objetos: ERROR ${e.message?.take(80)}")
+        }
+        Log.i("VYRO", status.toString())
+        onStatus?.invoke(status.toString())
     }
-
-    fun isReady(): Boolean = initialized
 
     fun analyze(image: ImageProxy) {
-        if (!initialized) return
-        val now = System.currentTimeMillis()
+        if (!tried) init()
+        if (handLandmarker == null && objectDetector == null) return
+        val now = SystemClock.uptimeMillis()
         if (now - lastTime < 100) return
         lastTime = now
-        try {
-            val mpImage = MediaImageBuilder(image.image!!).build()
-            val rot = image.imageInfo.rotationDegrees
 
-            val hr: HandLandmarkerResult? = handLandmarker?.detect(mpImage)
-            if (hr != null && hr.landmarks().isNotEmpty()) {
-                lastHand = hr.landmarks()[0]
-                lastHandRot = rot
-            } else {
-                lastHand = null
-            }
+        val raw = image.toBitmap()
+        val m = Matrix().apply { postRotate(image.imageInfo.rotationDegrees.toFloat()) }
+        val bmp = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+        val mp = BitmapImageBuilder(bmp).build()
 
-            if (frameCount++ % 3 == 0) {
-                val or: ObjectDetectorResult? = objectDetector?.detect(mpImage)
-                if (or != null) {
-                    lastObjects = or.detections()
-                    lastObjRot = rot
-                }
-            }
-        } catch (e: Throwable) {
-            if (errors < 5) {
-                Log.e("VYRO", "HandTracker.analyze error: ${e.message}")
-                errors++
-            }
+        val hands = handLandmarker?.detectForVideo(mp, now)?.landmarks()
+        hand = hands?.firstOrNull()?.get(8)?.let { Pair(it.x(), it.y()) } // punta del índice
+
+        if (detectObjects && frame++ % 5 == 0) {
+            // En objetos la caja viene en píxeles: se normaliza
+            objects = objectDetector?.detectForVideo(mp, now)?.detections()?.map {
+                val b = it.boundingBox()
+                Pair((b.left + b.right) / 2f / bmp.width, b.bottom / bmp.height)
+            } ?: emptyList()
+        } else if (!detectObjects) {
+            objects = emptyList()
         }
-    }
-
-    private fun rotate(x: Float, y: Float, rot: Int): Pair<Float, Float> {
-        return when (rot) {
-            90 -> Pair(1f - y, x)
-            180 -> Pair(1f - x, 1f - y)
-            270 -> Pair(y, 1f - x)
-            else -> Pair(x, y)
-        }
-    }
-
-    fun getHandNdc(): Pair<Float, Float>? {
-        val hand = lastHand ?: return null
-        val lm = hand[8] // punta del dedo índice
-        val (rx, ry) = rotate(lm.x(), lm.y(), lastHandRot)
-        return Pair(rx * 2f - 1f, 1f - ry * 2f)
-    }
-
-    fun getObjectNdc(): List<Pair<Float, Float>> {
-        val out = ArrayList<Pair<Float, Float>>()
-        val list = lastObjects
-        for (d in list) {
-            val b = d.boundingBox()
-            val cx = (b.left + b.right) / 2f
-            val cy = b.bottom
-            val (rx, ry) = rotate(cx, cy, lastObjRot)
-            out.add(Pair(rx * 2f - 1f, 1f - ry * 2f))
-        }
-        return out
+        mp.close()
     }
 
     fun close() {
@@ -158,6 +105,5 @@ class HandTracker(private val context: Context) {
         try { objectDetector?.close() } catch (_: Throwable) {}
         handLandmarker = null
         objectDetector = null
-        initialized = false
     }
 }
