@@ -21,6 +21,45 @@ class MainActivity : AppCompatActivity() {
     private lateinit var floatingApp: FloatingApp
     private lateinit var floatingUi: FloatingUi
     private var failed = false
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    // Si el teléfono se calienta, el renderer baja la calidad
+    private val thermalCheck = object : Runnable {
+        override fun run() {
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                val power = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                glView.renderer.thermalHot =
+                    power.currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE
+            }
+            handler.postDelayed(this, 10000)
+        }
+    }
+
+    private fun applySettings() {
+        val prefs = getSharedPreferences("vyro", Context.MODE_PRIVATE)
+        val r = glView.renderer
+        r.setFloorY(-prefs.getFloat("camH", 1.5f))
+        r.forceFlow = prefs.getBoolean("camGyro2", false)
+        r.stereoMode = prefs.getBoolean("stereo", false)
+        r.camExtraDeg = prefs.getInt("camRot", 0)
+        r.camGain = prefs.getFloat("gyroGain", 1f)
+        r.flipX = prefs.getBoolean("flipX", false)
+        r.ipd = prefs.getFloat("ipd", 0.064f)
+        r.camZoom = prefs.getFloat("camZoom", 1f)
+        r.anchorReal = prefs.getBoolean("anchor", false)
+        r.uiDistance = prefs.getFloat("uiDist", 2.2f)
+        r.uiHeight = prefs.getFloat("uiH", 0f)
+        r.uiScaleUser = prefs.getFloat("uiScale", 1f)
+        r.vrFov = prefs.getFloat("vr_fov", 90f)
+        r.imageSize = prefs.getFloat("vr_size", 0.9f)
+        r.lensShift = prefs.getFloat("vr_lens", 0f)
+        r.distortionK1 = prefs.getFloat("vr_k1", 0.18f)
+        r.distortionK2 = prefs.getFloat("vr_k2", 0.05f)
+        r.vignette = prefs.getFloat("vig2", 0.2f)
+        r.compass = prefs.getBoolean("compass", false)
+        r.gazeEnabled = prefs.getBoolean("gaze", true)
+        r.palmEnabled = prefs.getBoolean("palm", true)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,16 +88,9 @@ class MainActivity : AppCompatActivity() {
             glView.renderer.onPanelRecreated = { runOnUiThread { floatingApp.reattach(); floatingUi.reattach() } }
             glView.renderer.onMessage = { m -> runOnUiThread { showMsg(m) } }
 
+            glView.renderer.onUiClose = { runOnUiThread { floatingUi.hide() } }
+            applySettings()
             val prefs = getSharedPreferences("vyro", Context.MODE_PRIVATE)
-            glView.renderer.setFloorY(-prefs.getFloat("camH", 1.5f))
-            glView.renderer.forceFlow = prefs.getBoolean("camGyro", true)
-            glView.renderer.stereoMode = prefs.getBoolean("stereo", false)
-            glView.renderer.camExtraDeg = prefs.getInt("camRot", 0)
-            glView.renderer.camGain = prefs.getFloat("gyroGain", 1f)
-            glView.renderer.flipX = prefs.getBoolean("flipX", false)   // FIX: false para cámara trasera
-            glView.renderer.ipd = prefs.getFloat("ipd", 0.064f)
-            glView.renderer.distortionK1 = prefs.getFloat("k1", 0.22f)
-            glView.renderer.vignette = prefs.getFloat("vig", 0.35f)
 
             handTracker = HandTracker(this).also {
                 it.detectObjects = prefs.getBoolean("objects", false)
@@ -98,7 +130,23 @@ class MainActivity : AppCompatActivity() {
                 onStereo = { r.setStereo(it) },
                 onObjects = { handTracker?.detectObjects = it },
                 onReset = { glView.queueEvent { r.resetScan() } },
-                onRecenter = { glView.queueEvent { r.recenter() }; floatingUi.hide() }
+                onRecenter = { glView.queueEvent { r.recenter() }; floatingUi.hide() },
+                lensName = camera?.lensName ?: "sin cámara",
+                info = sensors?.description() ?: "",
+                onLens = {
+                    showMsg(camera?.switchLens() ?: "Sin cámara")
+                    handler.post { showConfig() }
+                },
+                onBrightness = {
+                    if (camera?.setBrightness(it) == false) showMsg("Esta cámara no permite ajustar el brillo")
+                },
+                onVrReset = {
+                    val edit = getSharedPreferences("vyro", Context.MODE_PRIVATE).edit()
+                    listOf("vr_fov", "vr_size", "vr_lens", "vr_k1", "vr_k2", "vig2", "ipd").forEach { edit.remove(it) }
+                    edit.apply()
+                    applySettings()
+                    handler.post { showConfig() }
+                }
             )
         }
     }
@@ -142,11 +190,13 @@ class MainActivity : AppCompatActivity() {
         glView.onResume()
         sensors?.start()
         camera?.start()
+        handler.post(thermalCheck)
     }
 
     override fun onPause() {
         super.onPause()
         if (failed) return
+        handler.removeCallbacks(thermalCheck)
         sensors?.stop()
         camera?.stop()
         glView.onPause()
