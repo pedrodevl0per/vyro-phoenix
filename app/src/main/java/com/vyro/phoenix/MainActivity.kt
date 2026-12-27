@@ -46,13 +46,19 @@ class MainActivity : AppCompatActivity() {
         r.flipX = prefs.getBoolean("flipX", false)
         r.ipd = prefs.getFloat("ipd", 0.064f)
         r.camZoom = prefs.getFloat("camZoom", 1f)
-        r.anchorReal = prefs.getBoolean("anchor", false)
+        r.lockWorld = prefs.getBoolean("lock", true)
+        r.dwellSeconds = prefs.getFloat("dwell", 2.2f)
         r.uiDistance = prefs.getFloat("uiDist", 2.2f)
         r.uiHeight = prefs.getFloat("uiH", 0f)
         r.uiScaleUser = prefs.getFloat("uiScale", 1f)
         r.vrFov = prefs.getFloat("vr_fov", 90f)
         r.imageSize = prefs.getFloat("vr_size", 0.9f)
-        r.lensShift = prefs.getFloat("vr_lens", 0f)
+        r.eyeLX = prefs.getFloat("eyeLX", 0f)
+        r.eyeLY = prefs.getFloat("eyeLY", 0f)
+        r.eyeLSize = prefs.getFloat("eyeLS", 1f)
+        r.eyeRX = prefs.getFloat("eyeRX", 0f)
+        r.eyeRY = prefs.getFloat("eyeRY", 0f)
+        r.eyeRSize = prefs.getFloat("eyeRS", 1f)
         r.distortionK1 = prefs.getFloat("vr_k1", 0.18f)
         r.distortionK2 = prefs.getFloat("vr_k2", 0.05f)
         r.vignette = prefs.getFloat("vig2", 0.2f)
@@ -99,6 +105,8 @@ class MainActivity : AppCompatActivity() {
             glView.renderer.handTracker = handTracker
 
             sensors = Sensors(this)
+            sensors?.useFSensor = prefs.getBoolean("fsensor", true)
+            sensors?.compass = prefs.getBoolean("compass", false)
             val displayRotation = windowManager.defaultDisplay.rotation
             glView.renderer.displayDeg = displayRotation * 90
             camera = Camera(this, glView.renderer, handTracker!!, displayRotation)
@@ -132,7 +140,7 @@ class MainActivity : AppCompatActivity() {
                 onReset = { glView.queueEvent { r.resetScan() } },
                 onRecenter = { glView.queueEvent { r.recenter() }; floatingUi.hide() },
                 lensName = camera?.lensName ?: "sin cámara",
-                info = sensors?.description() ?: "",
+                info = (sensors?.description() ?: "") + "\n" + (handTracker?.status ?: ""),
                 onLens = {
                     showMsg(camera?.switchLens() ?: "Sin cámara")
                     handler.post { showConfig() }
@@ -142,7 +150,7 @@ class MainActivity : AppCompatActivity() {
                 },
                 onVrReset = {
                     val edit = getSharedPreferences("vyro", Context.MODE_PRIVATE).edit()
-                    listOf("vr_fov", "vr_size", "vr_lens", "vr_k1", "vr_k2", "vig2", "ipd").forEach { edit.remove(it) }
+                    listOf("vr_fov", "vr_size", "eyeLX", "eyeLY", "eyeLS", "eyeRX", "eyeRY", "eyeRS", "vr_k1", "vr_k2", "vig2", "ipd").forEach { edit.remove(it) }
                     edit.apply()
                     applySettings()
                     handler.post { showConfig() }
@@ -153,6 +161,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleDock(idx: Int) {
         val r = glView.renderer
+        if (idx == 0 || idx == 5 || idx == 6 || idx == 9) r.uiDraws = idx == 6
         when (idx) {
             0 -> floatingUi.show { ctx, box -> Ui.showApps(ctx, box, false) { pkg -> launchFloating(pkg) } }
             1 -> launchFloating("com.google.android.youtube")
