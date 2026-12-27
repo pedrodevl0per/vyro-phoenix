@@ -31,6 +31,9 @@ class HandTracker(private val context: Context) {
     class Hand(val x: Float, val y: Float, val pinch: Boolean, val open: Boolean)
 
     private var pinching = false
+    private var pinchFrames = 0
+    /** Milisegundos entre detecciones; el renderer lo sube si faltan FPS. */
+    @Volatile var interval = 50L
     private var lastSeen = 0L
 
     @Volatile var hand: Hand? = null
@@ -51,7 +54,8 @@ class HandTracker(private val context: Context) {
                     .setBaseOptions(base("hand_landmarker.task"))
                     .setRunningMode(RunningMode.VIDEO)
                     .setNumHands(1)
-                    .setMinHandDetectionConfidence(0.5f)
+                    .setMinHandDetectionConfidence(0.6f)
+                    .setMinHandPresenceConfidence(0.6f)
                     .setMinTrackingConfidence(0.5f)
                     .build()
             )
@@ -84,7 +88,9 @@ class HandTracker(private val context: Context) {
     fun analyze(image: ImageProxy) {
         if (worker.isShutdown) return
         val now = SystemClock.uptimeMillis()
-        if (now - lastTime < 50 || !busy.compareAndSet(false, true)) return
+        // Sin mano a la vista hace rato, se revisa con menos frecuencia
+        val wait = if (now - lastSeen > 2000) maxOf(interval, 140L) else interval
+        if (now - lastTime < wait || !busy.compareAndSet(false, true)) return
         lastTime = now
 
         // La copia se hace acá porque la imagen de la cámara se cierra al volver
@@ -116,16 +122,23 @@ class HandTracker(private val context: Context) {
 
         val hands = handLandmarker?.detectForVideo(mp, now)?.landmarks()
         val pts = hands?.firstOrNull()
-        if (pts != null) {
+        // Una "mano" diminuta suele ser un falso positivo
+        if (pts != null && kotlin.math.hypot(
+                (pts[9].x() - pts[0].x()) * bmp.width, (pts[9].y() - pts[0].y()) * bmp.height
+            ) > bmp.width * 0.04f
+        ) {
             val xs = FloatArray(21) { pts[it].x() * bmp.width }
             val ys = FloatArray(21) { pts[it].y() * bmp.height }
             val (ratio, open) = VyroMath.handGesture(xs, ys)
             // Dos umbrales distintos para que el clic no parpadee
-            pinching = if (pinching) ratio < 0.5f else ratio < 0.3f
+            // El pellizco tiene que verse 2 veces seguidas para contar
+            pinchFrames = if (ratio < 0.3f) pinchFrames + 1 else 0
+            pinching = if (pinching) ratio < 0.5f else pinchFrames >= 2
             lastSeen = now
             hand = Hand((pts[4].x() + pts[8].x()) / 2f, (pts[4].y() + pts[8].y()) / 2f, pinching, open)
         } else if (now - lastSeen > 300) { // un cuadro perdido no suelta el arrastre
             pinching = false
+            pinchFrames = 0
             hand = null
         }
 
