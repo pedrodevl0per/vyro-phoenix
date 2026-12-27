@@ -55,6 +55,10 @@ class Renderer : GLSurfaceView.Renderer {
     private val uiBarY get() = uiY + uiH / 2f + 0.09f
     private var dockYaw = 0f
     private var dockOff = 0f
+    private var dwellTarget = 0
+    private var dwellSince = 0L
+    private val dwellTimeMs = 2500L // 2.5 segundos para activar un botón
+    private var lastScrollY = 0f
 
     // Visor y entorno
     @Volatile var vrFov = 90f
@@ -794,11 +798,14 @@ class Renderer : GLSurfaceView.Renderer {
         if (h == null) {
             if (pinched) pointerUp(cursorX, cursorY)
             pinched = false; cursorOn = false; handNdc = null; palmSince = 0L
+            dwellTarget = -1; lastScrollY = 0f
             return
         }
+        
         val (tx, ty) = imageToNdc(Pair(h.x, h.y))
         if (!cursorOn) { cursorX = tx; cursorY = ty; cursorOn = true }
-        // Suaviza el temblor sin frenar los movimientos grandes
+        
+        // Suavizado adaptativo: responde rápido a movimientos grandes, filtra el temblor en reposo
         val k = (0.15f + hypot(tx - cursorX, ty - cursorY) * 3f).coerceAtMost(0.8f)
         cursorX += (tx - cursorX) * k
         cursorY += (ty - cursorY) * k
@@ -810,15 +817,60 @@ class Renderer : GLSurfaceView.Renderer {
         pinched = h.pinch
 
         val now = SystemClock.uptimeMillis()
+        
+        // 1. Gesto de palma abierta para traer el menú al frente
         if (!palmEnabled || !h.open || pinched || hypot(tx - cursorX, ty - cursorY) > 0.08f) {
             if (!h.open) palmSince = 0L else if (palmSince > 0L) palmSince = now
-        } else if (palmSince == 0L) palmSince = now
-        else if (palmSince > 0L && now - palmSince > 1500) {
+        } else if (palmSince == 0L) {
+            palmSince = now
+        } else if (palmSince > 0L && now - palmSince > 1500) {
             dockYaw = currentYaw(); dockOff = 0f
-            palmSince = -1L // una sola vez hasta cerrar la mano
+            palmSince = -1L // Se ejecuta una sola vez hasta cerrar la mano
+        }
+
+        // 2. Pulsación prolongada (Dwell) de 2.5 segundos con cualquier dedo sobre un botón
+        val pointed = handNdc?.let { pick(it.first, it.second) }
+        val currentTarget = pointed?.first ?: -1
+        
+        if (currentTarget != dwellTarget || pinched) {
+            dwellTarget = currentTarget
+            dwellSince = now
+        } else if (currentTarget >= 0 && !pinched) {
+            if (now - dwellSince >= dwellTimeMs) {
+                activate(currentTarget, pointed.second, pointed.third)
+                dwellSince = now // Reiniciar para evitar activaciones en cadena
+                showMessage("Activado por gesto")
+            }
+        }
+
+        // 3. Scroll con dos dedos (Índice #8 y Medio #12)
+        val landmarks = h.landmarks
+        if (landmarks != null && landmarks.size >= 13) {
+            val indexTip = landmarks[8]
+            val middleTip = landmarks[12]
+            val dist = hypot(indexTip.first - middleTip.first, indexTip.second - middleTip.second)
+            
+            // Si los dedos están juntos y no hay un pellizco activo
+            if (dist < 0.15f && !h.pinch) {
+                val avgY = (indexTip.second + middleTip.second) / 2f
+                if (lastScrollY != 0f) {
+                    val delta = lastScrollY - avgY
+                    if (Math.abs(delta) > 0.02f) { // Umbral mínimo de movimiento
+                        if (panelVisible || uiVisible) {
+                            val scrollPixels = (delta * 1200f).toInt() // Sensibilidad ajustable
+                            val targetY = (if (panelVisible) FloatingApp.H else FloatingUi.H) / 2
+                            onPanelSwipe?.invoke(
+                                500, targetY, 500, targetY + scrollPixels, 100L
+                            )
+                        }
+                    }
+                }
+                lastScrollY = avgY
+            } else {
+                lastScrollY = 0f
+            }
         }
     }
-
     private fun updateGame() {
         val ht = handTracker
         if (!gameMode || ht == null) return
@@ -1129,6 +1181,11 @@ class Renderer : GLSurfaceView.Renderer {
             Matrix.translateM(model, 0, x, y, 0f)
             Matrix.scaleM(model, 0, 3f, 3f, 1f)
             drawColor(reticle, GLES20.GL_LINES, 4, if (pinched) 0.2f else 1f, if (pinched) 1f else 0.9f, 0.1f, 1f, model)
+        // Dibujar esqueleto de la mano en el espacio 2D superpuesto
+        drawHandSkeleton()
+        // Dedo detectado (amarillo) y mira del visor
+        handNdc?.let { (x, y) ->
+         // ... (código existente del retículo)
         }
         if (stereoMode) {
             val busy = gazeTarget >= 0 && !gazeFired
@@ -1220,5 +1277,37 @@ class Renderer : GLSurfaceView.Renderer {
         val s = GLES20.glCreateShader(type)
         GLES20.glShaderSource(s, src); GLES20.glCompileShader(s)
         return s
+    }
+}
+
+    private fun drawHandSkeleton() {
+        val h = handState ?: return
+        val landmarks = h.landmarks ?: return
+        if (landmarks.size < 21) return
+
+        // Conexiones de los huesos: muñeca (0) a cada falange
+        val connections = listOf(
+            0 to 1, 1 to 2, 2 to 3, 3 to 4, // Pulgar
+            0 to 5, 5 to 6, 6 to 7, 7 to 8, // Índice
+            0 to 9, 9 to 10, 10 to 11, 11 to 12, // Medio
+            0 to 13, 13 to 14, 14 to 15, 15 to 16, // Anular
+            0 to 17, 17 to 18, 18 to 19, 19 to 20 // Meñique
+        )
+
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glLineWidth(4f)
+
+        for ((start, end) in connections) {
+            val p1 = imageToNdc(landmarks[start])
+            val p2 = imageToNdc(landmarks[end])
+            
+            // Buffer temporal para la línea (2 vértices de 3 coordenadas)
+            val lineVerts = floats(p1.first, p1.second, 0f, p2.first, p2.second, 0f)
+            // Color cian con transparencia para los huesos
+            drawColor(lineVerts, GLES20.GL_LINES, 2, 0f, 0.9f, 1f, 0.7f)
+        }
+        
+        GLES20.glDisable(GLES20.GL_BLEND)
     }
 }
