@@ -213,4 +213,42 @@ object VyroMath {
         val (side, up) = if (displayDeg == 270) Pair(-y, -x) else Pair(y, x)
         return Math.toDegrees(atan2(side.toDouble(), up.toDouble())).toFloat()
     }
+
+    fun wrapDeg(a: Float): Float {
+        var x = a % 360f
+        if (x > 180f) x -= 360f
+        if (x < -180f) x += 360f
+        return x
+    }
+
+    /** Filtro "One Euro": quita vibración en reposo y casi no retrasa al moverse. */
+    class OneEuro(private val minCutoff: Float, private val beta: Float) {
+        private var value = Float.NaN
+        private var speed = 0f
+
+        private fun alpha(cutoff: Float, dt: Float) = 1f / (1f + 1f / (6.2832f * cutoff * dt))
+
+        fun filter(x: Float, dt: Float): Float {
+            if (value.isNaN()) { value = x; return x }
+            speed += ((x - value) / dt - speed) * alpha(1f, dt)
+            value += (x - value) * alpha(minCutoff + beta * abs(speed), dt)
+            return value
+        }
+    }
+
+    /** Giro por cámara (rápido) con corrección muy lenta de la brújula contra la deriva. */
+    class YawFusion {
+        private var yaw = 0f
+        private var reference: Float? = null
+
+        fun update(cameraDelta: Float, heading: Float?): Float {
+            yaw += cameraDelta
+            if (heading == null) { reference = null; return yaw }
+            val offset = wrapDeg(heading - yaw)
+            val ref = reference
+            if (ref == null) reference = offset
+            else yaw += (wrapDeg(offset - ref) * 0.004f).coerceIn(-0.05f, 0.05f)
+            return yaw
+        }
+    }
 }
