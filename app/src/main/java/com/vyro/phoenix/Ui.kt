@@ -67,7 +67,8 @@ object Ui {
 
     fun showConfig(
         ctx: Context, container: FrameLayout, renderer: Renderer, prefs: android.content.SharedPreferences,
-        onStereo: (Boolean) -> Unit, onObjects: (Boolean) -> Unit, onReset: () -> Unit, onRecenter: () -> Unit
+        onStereo: (Boolean) -> Unit, onObjects: (Boolean) -> Unit, onReset: () -> Unit, onRecenter: () -> Unit,
+        lensName: String, info: String, onLens: () -> Unit, onBrightness: (Float) -> Unit, onVrReset: () -> Unit
     ) {
         val card = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
@@ -111,20 +112,44 @@ object Ui {
         }
 
         label("Configuración", 24f)
-        button("Recentrar vista", onRecenter)
-        check("Modo visor VR (estéreo + distorsión)", "stereo", onStereo)
-        slider("Altura de cámara (m)", "camH", 1.5f, 0.5f, 0.1f, 20, "%.1f") { renderer.setFloorY(-it) }
-        slider("IPD (m)", "ipd", 0.064f, 0.04f, 0.001f, 30, "%.3f") { renderer.ipd = it }
-        slider("Distorsión lente", "k1", 0.22f, 0f, 0.01f, 50, "%.2f") { renderer.distortionK1 = it }
-        slider("Viñeta", "vig", 0.35f, 0f, 0.01f, 50, "%.2f") { renderer.vignette = it }
-        check("Espejo horizontal de cámara", "flipX", { renderer.flipX = it })
-        button("Girar imagen de cámara 90°") {
+        button("Cambiar cámara · $lensName", onLens)
+        button("Recentrar vista e interfaz", onRecenter)
+        check("Modo visor VR", "stereo", onStereo)
+
+        label("Cámara", 20f)
+        slider("Brillo", "bright", 0f, -1f, 0.1f, 20, "%.1f", onBrightness)
+        slider("Zoom del entorno", "camZoom", 1f, 0.6f, 0.05f, 14, "%.2f") { renderer.camZoom = it }
+        check("Entorno a escala real (puede dejar bordes)", "anchor", { renderer.anchorReal = it })
+        check("Espejo horizontal", "flipX", { renderer.flipX = it })
+        button("Girar imagen 90°") {
             val deg = (renderer.camExtraDeg + 90) % 360
             renderer.camExtraDeg = deg
             prefs.edit().putInt("camRot", deg).apply()
         }
-        check("Giroscopio por cámara", "camGyro", { renderer.forceFlow = it; renderer.recenter() }, true)
+
+        label("Interfaz", 20f)
+        slider("Distancia (m)", "uiDist", 2.2f, 1.5f, 0.1f, 20, "%.1f") { renderer.uiDistance = it }
+        slider("Altura", "uiH", 0f, -0.6f, 0.05f, 24, "%.2f") { renderer.uiHeight = it }
+        slider("Tamaño de paneles", "uiScale", 1f, 0.6f, 0.05f, 16, "%.2f") { renderer.uiScaleUser = it }
+        slider("Altura del piso (m)", "camH", 1.5f, 0.5f, 0.1f, 20, "%.1f") { renderer.setFloorY(-it) }
+
+        label("Visor y lentes", 20f)
+        slider("Campo de visión", "vr_fov", 90f, 70f, 2f, 20, "%.0f") { renderer.vrFov = it }
+        slider("Tamaño de imagen", "vr_size", 0.9f, 0.6f, 0.05f, 12, "%.2f") { renderer.imageSize = it }
+        slider("Separación de imágenes", "vr_lens", 0f, -0.2f, 0.01f, 40, "%.2f") { renderer.lensShift = it }
+        slider("Separación de ojos (m)", "ipd", 0.064f, 0.04f, 0.001f, 30, "%.3f") { renderer.ipd = it }
+        slider("Corrección de lente 1", "vr_k1", 0.18f, 0f, 0.01f, 50, "%.2f") { renderer.distortionK1 = it }
+        slider("Corrección de lente 2", "vr_k2", 0.05f, 0f, 0.01f, 30, "%.2f") { renderer.distortionK2 = it }
+        slider("Viñeta", "vig2", 0.2f, 0f, 0.02f, 30, "%.2f") { renderer.vignette = it }
+        button("Restablecer visor", onVrReset)
+
+        label("Seguimiento y gestos", 20f)
+        label(info)
+        check("Usar giro por cámara (aunque haya giroscopio)", "camGyro2", { renderer.forceFlow = it; renderer.recenter() })
         slider("Sensibilidad giro cámara", "gyroGain", 1f, 0.5f, 0.05f, 20, "%.2f") { renderer.camGain = it }
+        check("Brújula contra la deriva (solo sin giroscopio)", "compass", { renderer.compass = it })
+        check("Seleccionar con la mirada", "gaze", { renderer.gazeEnabled = it }, true)
+        check("Palma abierta trae el menú", "palm", { renderer.palmEnabled = it }, true)
         check("Juego: detectar objetos reales (experimental)", "objects", onObjects)
         button("Reiniciar escaneo", onReset)
 
