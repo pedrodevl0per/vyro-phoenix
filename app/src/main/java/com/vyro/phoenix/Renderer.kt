@@ -100,6 +100,10 @@ class Renderer : GLSurfaceView.Renderer {
     private var camTex = 0
     private var panelTex = 0
     @Volatile private var camAspect = 16f / 9f
+    private var dwellTarget = 0
+    private var dwellSince = 0L
+    private val dwellTimeMs = 2500L // 2.5 segundos
+    private var lastScrollY = 0f
 
     // Estos avisos llegan desde el hilo de OpenGL
     var onDockClick: ((Int) -> Unit)? = null
