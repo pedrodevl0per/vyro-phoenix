@@ -25,6 +25,7 @@ import javax.microedition.khronos.opengles.GL10
 import kotlin.math.hypot
 import kotlin.random.Random
 
+
 /** Todo el estado del mundo se toca solo desde el hilo de OpenGL (ver GLView). */
 class Renderer : GLSurfaceView.Renderer {
 
@@ -116,6 +117,16 @@ class Renderer : GLSurfaceView.Renderer {
     @Volatile var distortionK1 = 0.18f
     var distortionK2 = 0.05f
     @Volatile var vignette = 0.2f
+    @Volatile var lockWorld = true
+    @Volatile var dwellSeconds = 2.2f
+    @Volatile var eyeLX = 0f
+    @Volatile var eyeLY = 0f
+    @Volatile var eyeLSize = 1f
+    @Volatile var eyeRX = 0f
+    @Volatile var eyeRY = 0f
+    @Volatile var eyeRSize = 1f
+    @Volatile var status = ""
+    @Volatile var uiDraws = false
 
     private val proj = FloatArray(16)
     private val view = FloatArray(16)
