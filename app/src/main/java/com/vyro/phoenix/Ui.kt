@@ -79,7 +79,7 @@ object Ui {
         fun slider(name: String, key: String, def: Float, min: Float, step: Float, count: Int, fmt: String, apply: (Float) -> Unit) {
             val current = prefs.getFloat(key, def)
             val title = label("$name: ${String.format(Locale.US, fmt, current)}")
-            card.addView(SeekBar(ctx).apply {
+            val bar = SeekBar(ctx).apply {
                 max = count
                 progress = Math.round((current - min) / step).coerceIn(0, count)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -92,7 +92,17 @@ object Ui {
                     override fun onStartTrackingTouch(sb: SeekBar?) {}
                     override fun onStopTrackingTouch(sb: SeekBar?) {}
                 })
-            })
+            }
+            val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            fun nudge(sign: String, by: Int) = Button(ctx).apply {
+                text = sign
+                textSize = 22f
+                setOnClickListener { bar.progress = (bar.progress + by).coerceIn(0, count) }
+            }
+            row.addView(nudge("−", -1), LinearLayout.LayoutParams(110, LinearLayout.LayoutParams.WRAP_CONTENT))
+            row.addView(bar, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(nudge("+", 1), LinearLayout.LayoutParams(110, LinearLayout.LayoutParams.WRAP_CONTENT))
+            card.addView(row)
         }
 
         fun check(name: String, key: String, apply: (Boolean) -> Unit, def: Boolean = false) {
@@ -119,7 +129,6 @@ object Ui {
         label("Cámara", 20f)
         slider("Brillo", "bright", 0f, -1f, 0.1f, 20, "%.1f", onBrightness)
         slider("Zoom del entorno", "camZoom", 1f, 0.6f, 0.05f, 14, "%.2f") { renderer.camZoom = it }
-        check("Entorno a escala real (puede dejar bordes)", "anchor", { renderer.anchorReal = it })
         check("Espejo horizontal", "flipX", { renderer.flipX = it })
         button("Girar imagen 90°") {
             val deg = (renderer.camExtraDeg + 90) % 360
@@ -128,6 +137,8 @@ object Ui {
         }
 
         label("Interfaz", 20f)
+        check("Interfaz clavada en el lugar", "lock", { renderer.lockWorld = it }, true)
+        slider("Segundos para apretar con el dedo", "dwell", 2.2f, 1.5f, 0.1f, 20, "%.1f") { renderer.dwellSeconds = it }
         slider("Distancia (m)", "uiDist", 2.2f, 1.5f, 0.1f, 20, "%.1f") { renderer.uiDistance = it }
         slider("Altura", "uiH", 0f, -0.6f, 0.05f, 24, "%.2f") { renderer.uiHeight = it }
         slider("Tamaño de paneles", "uiScale", 1f, 0.6f, 0.05f, 16, "%.2f") { renderer.uiScaleUser = it }
@@ -136,7 +147,12 @@ object Ui {
         label("Visor y lentes", 20f)
         slider("Campo de visión", "vr_fov", 90f, 70f, 2f, 20, "%.0f") { renderer.vrFov = it }
         slider("Tamaño de imagen", "vr_size", 0.9f, 0.6f, 0.05f, 12, "%.2f") { renderer.imageSize = it }
-        slider("Separación de imágenes", "vr_lens", 0f, -0.2f, 0.01f, 40, "%.2f") { renderer.lensShift = it }
+        slider("Ojo izquierdo: horizontal", "eyeLX", 0f, -0.3f, 0.01f, 60, "%.2f") { renderer.eyeLX = it }
+        slider("Ojo izquierdo: vertical", "eyeLY", 0f, -0.3f, 0.01f, 60, "%.2f") { renderer.eyeLY = it }
+        slider("Ojo izquierdo: tamaño", "eyeLS", 1f, 0.8f, 0.02f, 20, "%.2f") { renderer.eyeLSize = it }
+        slider("Ojo derecho: horizontal", "eyeRX", 0f, -0.3f, 0.01f, 60, "%.2f") { renderer.eyeRX = it }
+        slider("Ojo derecho: vertical", "eyeRY", 0f, -0.3f, 0.01f, 60, "%.2f") { renderer.eyeRY = it }
+        slider("Ojo derecho: tamaño", "eyeRS", 1f, 0.8f, 0.02f, 20, "%.2f") { renderer.eyeRSize = it }
         slider("Separación de ojos (m)", "ipd", 0.064f, 0.04f, 0.001f, 30, "%.3f") { renderer.ipd = it }
         slider("Corrección de lente 1", "vr_k1", 0.18f, 0f, 0.01f, 50, "%.2f") { renderer.distortionK1 = it }
         slider("Corrección de lente 2", "vr_k2", 0.05f, 0f, 0.01f, 30, "%.2f") { renderer.distortionK2 = it }
@@ -145,9 +161,17 @@ object Ui {
 
         label("Seguimiento y gestos", 20f)
         label(info)
+        check("Usar FSensor (necesita giroscopio)", "fsensor", {
+            renderer.sensorProvider?.invoke()?.useFSensor = it
+            renderer.recenter()
+        }, true)
         check("Usar giro por cámara (aunque haya giroscopio)", "camGyro2", { renderer.forceFlow = it; renderer.recenter() })
         slider("Sensibilidad giro cámara", "gyroGain", 1f, 0.5f, 0.05f, 20, "%.2f") { renderer.camGain = it }
-        check("Brújula contra la deriva (solo sin giroscopio)", "compass", { renderer.compass = it })
+        check("Brújula contra la deriva", "compass", {
+            renderer.compass = it
+            renderer.sensorProvider?.invoke()?.compass = it
+            renderer.recenter()
+        })
         check("Seleccionar con la mirada", "gaze", { renderer.gazeEnabled = it }, true)
         check("Palma abierta trae el menú", "palm", { renderer.palmEnabled = it }, true)
         check("Juego: detectar objetos reales (experimental)", "objects", onObjects)
