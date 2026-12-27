@@ -1194,7 +1194,7 @@ class Renderer : GLSurfaceView.Renderer {
         drawHandSkeleton()
         // Dedo detectado (amarillo) y mira del visor
         handNdc?.let { (x, y) ->
-         // ... (código existente del retículo)
+            Matrix.setIdentityM(model, 0)
         }
         if (stereoMode) {
             val busy = gazeTarget >= 0 && !gazeFired
