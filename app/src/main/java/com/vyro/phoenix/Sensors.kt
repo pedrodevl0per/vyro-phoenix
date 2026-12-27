@@ -21,11 +21,24 @@ class Sensors(context: Context) : SensorEventListener {
 
     @Volatile private var field: FloatArray? = null
     private val headingR = FloatArray(9)
+    private val medianFilter = MedianFilter()
+
+    // FSensor necesita giroscopio físico; sin él solo se usa su filtro de mediana
+    private val gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    private val fusion = ComplementaryFusion()
+    private val fusedMat = FloatArray(9)
+    @Volatile var useFSensor = true
+        set(value) { field = value; matrix = null; fusion.reset() }
+    var compass: Boolean
+        get() = fusion.useCompass
+        set(value) { fusion.useCompass = value; fusion.reset() }
     private val headingView = FloatArray(16)
 
     fun description(): String {
         fun yes(b: Boolean) = if (b) "sí" else "no"
-        return "Sensores: giroscopio ${yes(hasGyro)} · acelerómetro ${yes(acc != null)} · brújula ${yes(magnet != null)}"
+        val engine = if (!hasGyro) "cámara + acelerómetro (FSensor no puede girar sin giroscopio)"
+        else if (useFSensor) "FSensor" else "Android"
+        return "Orientación: $engine\nSensores: giroscopio ${yes(hasGyro)} · acelerómetro ${yes(acc != null)} · brújula ${yes(magnet != null)}"
     }
 
     /** Rumbo por brújula en grados, o null si no es confiable (imanes, metal, mirando muy abajo). */
@@ -50,7 +63,11 @@ class Sensors(context: Context) : SensorEventListener {
     @Volatile private var gz = 0f
 
     fun start() {
-        if (hasGyro) sm.registerListener(this, rot, SensorManager.SENSOR_DELAY_GAME)
+        fusion.reset()
+        if (hasGyro) {
+            sm.registerListener(this, rot, SensorManager.SENSOR_DELAY_GAME)
+            sm.registerListener(this, gyro, SensorManager.SENSOR_DELAY_GAME)
+        }
         (gravity ?: acc)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
         magnet?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
     }
@@ -62,16 +79,22 @@ class Sensors(context: Context) : SensorEventListener {
     override fun onSensorChanged(e: SensorEvent) {
         if (e.sensor.type == Sensor.TYPE_MAGNETIC_FIELD) {
             field = e.values.copyOf()
+            fusion.onMagnetic(e.values)
         } else if (e.sensor.type == Sensor.TYPE_ACCELEROMETER || e.sensor.type == Sensor.TYPE_GRAVITY) {
             // Filtro adaptable: quieto suaviza mucho, en movimiento responde casi al instante
-            val change = kotlin.math.abs(e.values[0] - gx) + kotlin.math.abs(e.values[1] - gy) +
-                kotlin.math.abs(e.values[2] - gz)
+            // Filtro de mediana de FSensor: descarta golpes y picos sueltos
+            val median = medianFilter.filter(e.values)
+            val change = kotlin.math.abs(median[0] - gx) + kotlin.math.abs(median[1] - gy) +
+                kotlin.math.abs(median[2] - gz)
             val k = (0.12f + change * 0.2f).coerceAtMost(0.8f)
-            gx += (e.values[0] - gx) * k
-            gy += (e.values[1] - gy) * k
-            gz += (e.values[2] - gz) * k
+            gx += (median[0] - gx) * k
+            gy += (median[1] - gy) * k
+            gz += (median[2] - gz) * k
             pitch = VyroMath.pitchFromGravity(gx, gy, gz)
-        } else {
+            fusion.onAcceleration(median)
+        } else if (e.sensor.type == Sensor.TYPE_GYROSCOPE) {
+            if (useFSensor && fusion.onGyroscope(e.values, e.timestamp, fusedMat)) matrix = fusedMat.copyOf()
+        } else if (!useFSensor) {
             SensorManager.getRotationMatrixFromVector(rotMat, e.values)
             matrix = rotMat.copyOf()
         }
