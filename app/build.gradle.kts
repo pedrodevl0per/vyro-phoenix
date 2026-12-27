@@ -11,8 +11,8 @@ android {
         applicationId = "com.vyro.phoenix"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "0.2 Pre-Alpha"
+        versionCode = 11
+        versionName = "0.2.2 Pre-Alpha"
     }
 
     signingConfigs {
