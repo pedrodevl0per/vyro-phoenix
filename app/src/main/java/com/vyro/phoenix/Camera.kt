@@ -3,8 +3,12 @@ package com.vyro.phoenix
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -16,6 +20,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import java.util.concurrent.Executors
 
+@androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
 class Camera(
     private val ctx: Context,
     private val renderer: Renderer,
@@ -33,6 +38,80 @@ class Camera(
     @Volatile var needFlow = false
 
     fun getFlowYaw(): Float = flowYaw
+    @Volatile private var lastReference = 0L
+    fun hasReferences() = SystemClock.uptimeMillis() - lastReference < 1500
+
+    private class Lens(val id: String, val zoom: Float, val name: String, val hfov: Float, val back: Boolean) {
+        val key = "$id@$zoom"
+    }
+    private val lenses = ArrayList<Lens>()
+    private var current: Lens? = null
+    private var bound: androidx.camera.core.Camera? = null
+    private val prefs = ctx.getSharedPreferences("vyro", Context.MODE_PRIVATE)
+
+    /** Campo de visión horizontal de la cámara elegida, en grados. */
+    @Volatile var hfov = 65f
+        private set
+    val lensName: String get() = current?.name ?: "buscando..."
+
+    private fun wider(h: Float, zoom: Float) =
+        Math.toDegrees(2.0 * kotlin.math.atan(kotlin.math.tan(Math.toRadians(h / 2.0)) / zoom)).toFloat()
+
+    private fun findLenses() {
+        val p = provider ?: return
+        lenses.clear()
+        for (info in p.availableCameraInfos) {
+            try {
+                val c2 = Camera2CameraInfo.from(info)
+                val back = c2.getCameraCharacteristic(CameraCharacteristics.LENS_FACING) != CameraCharacteristics.LENS_FACING_FRONT
+                val focal = c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull()
+                val size = c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                val h = if (focal != null && size != null)
+                    Math.toDegrees(2.0 * kotlin.math.atan(size.width / (2.0 * focal))).toFloat() else 65f
+                val kind = if (!back) "Frontal" else if (h > 88f) "Ultra gran angular" else "Trasera"
+                lenses.add(Lens(c2.cameraId, 1f, "$kind (id ${c2.cameraId}, ${h.toInt()}°)", h, back))
+                // Muchos teléfonos dan el 0.5x como zoom menor a 1 de la cámara principal
+                val min = info.zoomState.value?.minZoomRatio ?: 1f
+                if (back && min < 0.95f) {
+                    val wide = wider(h, min)
+                    lenses.add(Lens(c2.cameraId, min, "Gran angular ${String.format("%.1f", min)}x (${wide.toInt()}°)", wide, true))
+                }
+            } catch (e: Exception) {
+                Log.e("VYRO", "Lente: ${e.message}")
+            }
+        }
+    }
+
+    /** La elegida antes; si no, la trasera más amplia (el visor suele tapar la principal). */
+    private fun chooseLens(): Lens? {
+        val saved = prefs.getString("lens", null)
+        return lenses.find { it.key == saved }
+            ?: lenses.filter { it.back }.maxByOrNull { it.hfov }
+            ?: lenses.firstOrNull()
+    }
+
+    fun switchLens(): String {
+        if (lenses.size < 2) return "Este teléfono solo ofrece una cámara utilizable (no hay ultra gran angular)"
+        val next = lenses[(lenses.indexOf(current) + 1) % lenses.size]
+        prefs.edit().putString("lens", next.key).apply()
+        lastFrame = null
+        bind()
+        return "Cámara: $lensName"
+    }
+
+    private var brightness = prefs.getFloat("bright", 0f)
+
+    /** -1 a 1 sobre la exposición automática. Devuelve false si la cámara no lo permite. */
+    fun setBrightness(v: Float): Boolean {
+        brightness = v
+        val cam = bound ?: return false
+        val state = cam.cameraInfo.exposureState
+        if (!state.isExposureCompensationSupported) return false
+        val range = state.exposureCompensationRange
+        val index = if (v >= 0) v * range.upper else -v * range.lower
+        cam.cameraControl.setExposureCompensationIndex(Math.round(index))
+        return true
+    }
 
     fun start() {
         active = true
@@ -48,6 +127,7 @@ class Camera(
         future.addListener({
             try {
                 provider = future.get()
+                if (lenses.isEmpty()) findLenses()
                 if (active) bind()
             } catch (e: Exception) {
                 fail(e)
@@ -92,17 +172,33 @@ class Camera(
         }
 
         val owner = ctx as LifecycleOwner
+        val lens = chooseLens()
+        val selector = if (lens == null) CameraSelector.DEFAULT_BACK_CAMERA
+        else CameraSelector.Builder().addCameraFilter { list ->
+            list.filter { Camera2CameraInfo.from(it).cameraId == lens.id }
+        }.build()
         try {
             p.unbindAll()
-            p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-        } catch (e: Exception) {
-            Log.e("VYRO", "Preview+análisis falló: ${e.message}")
-            try {
+            val cam = try {
+                p.bindToLifecycle(owner, selector, preview, analysis)
+            } catch (e: Exception) {
+                Log.e("VYRO", "Preview+análisis falló: ${e.message}")
                 p.unbindAll()
-                p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
-            } catch (e2: Exception) {
-                fail(e2)
+                p.bindToLifecycle(owner, selector, preview)
             }
+            bound = cam
+            current = lens
+            hfov = lens?.hfov ?: 65f
+            if (lens != null) cam.cameraControl.setZoomRatio(lens.zoom)
+            setBrightness(brightness)
+        } catch (e: Exception) {
+            if (lens != null && lenses.size > 1) {
+                // Esa cámara no sirve: se quita y se prueba otra
+                lenses.remove(lens)
+                prefs.edit().remove("lens").apply()
+                renderer.onMessage?.invoke("La cámara ${lens.name} no está disponible")
+                bind()
+            } else fail(e)
         }
     }
 
@@ -143,18 +239,19 @@ class Camera(
         if (prev == null) { lastFrame = small; held = 0; return }
         val shift = VyroMath.blockShift(prev, small, sw, sh)
         if (shift == null) { lastFrame = small; held = 0; return }
+        lastReference = SystemClock.uptimeMillis()
         val moved = kotlin.math.abs(shift.first) >= 0.35f
         // Lo lento se acumula contra la misma referencia; el temblor se ignora
         if (!moved && ++held < 8) return
         lastFrame = small; held = 0
-        if (moved) flowYaw -= shift.first * (65f / sw)
+        if (moved) flowYaw -= shift.first * (hfov / sw)
     }
 
     private var lastScan = 0L
 
     /** Reduce la imagen (ya derecha) a 32x18 colores y marca cuáles son piso. */
     private fun analyzeFloor(image: ImageProxy) {
-        val now = android.os.SystemClock.uptimeMillis()
+        val now = SystemClock.uptimeMillis()
         if (now - lastScan < 200) return
         lastScan = now
         val w = image.width; val h = image.height
