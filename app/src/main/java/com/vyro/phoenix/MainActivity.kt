@@ -140,7 +140,7 @@ class MainActivity : AppCompatActivity() {
                 onReset = { glView.queueEvent { r.resetScan() } },
                 onRecenter = { glView.queueEvent { r.recenter() }; floatingUi.hide() },
                 lensName = camera?.lensName ?: "sin cámara",
-                info = (sensors?.description() ?: "") + "\n" + (handTracker?.status ?: ""),
+                info = (sensors?.description() ?: "") + "\n" + r.status,
                 onLens = {
                     showMsg(camera?.switchLens() ?: "Sin cámara")
                     handler.post { showConfig() }
