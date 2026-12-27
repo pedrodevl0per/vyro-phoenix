@@ -27,8 +27,17 @@ class HandTracker(private val context: Context) {
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val busy = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    /** Punto entre pulgar e índice (0..1), pellizco y palma abierta. */
-    class Hand(val x: Float, val y: Float, val pinch: Boolean, val open: Boolean)
+    /** 
+     * Punto entre pulgar e índice (0..1), estado de pellizco, palma abierta 
+     * y la lista completa de los 21 landmarks para dibujar el esqueleto y gestos avanzados.
+     */
+    class Hand(
+        val x: Float, 
+        val y: Float, 
+        val pinch: Boolean, 
+        val open: Boolean,
+        val landmarks: List<Pair<Float, Float>>? = null // <-- AÑADIDO
+    )
 
     private var pinching = false
     private var pinchFrames = 0
@@ -72,7 +81,6 @@ class HandTracker(private val context: Context) {
                     .setRunningMode(RunningMode.VIDEO)
                     .setScoreThreshold(0.4f)
                     .setMaxResults(5)
-                    // El modelo no conoce "basura": solo estos objetos parecidos
                     .setCategoryAllowlist(listOf("bottle", "cup", "banana", "apple", "orange", "fork", "spoon"))
                     .build()
             )
@@ -88,12 +96,10 @@ class HandTracker(private val context: Context) {
     fun analyze(image: ImageProxy) {
         if (worker.isShutdown) return
         val now = SystemClock.uptimeMillis()
-        // Sin mano a la vista hace rato, se revisa con menos frecuencia
         val wait = if (now - lastSeen > 2000) maxOf(interval, 140L) else interval
         if (now - lastTime < wait || !busy.compareAndSet(false, true)) return
         lastTime = now
 
-        // La copia se hace acá porque la imagen de la cámara se cierra al volver
         val raw: Bitmap
         val degrees = image.imageInfo.rotationDegrees.toFloat()
         try {
@@ -116,13 +122,14 @@ class HandTracker(private val context: Context) {
     private fun detect(raw: Bitmap, degrees: Float, now: Long) {
         if (!tried) init()
         if (handLandmarker == null && objectDetector == null) return
+        
         val m = Matrix().apply { postRotate(degrees) }
         val bmp = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
         val mp = BitmapImageBuilder(bmp).build()
 
         val hands = handLandmarker?.detectForVideo(mp, now)?.landmarks()
         val pts = hands?.firstOrNull()
-        // Una "mano" diminuta suele ser un falso positivo
+        
         if (pts != null && kotlin.math.hypot(
                 (pts[9].x() - pts[0].x()) * bmp.width, (pts[9].y() - pts[0].y()) * bmp.height
             ) > bmp.width * 0.04f
@@ -130,20 +137,28 @@ class HandTracker(private val context: Context) {
             val xs = FloatArray(21) { pts[it].x() * bmp.width }
             val ys = FloatArray(21) { pts[it].y() * bmp.height }
             val (ratio, open) = VyroMath.handGesture(xs, ys)
-            // Dos umbrales distintos para que el clic no parpadee
-            // El pellizco tiene que verse 2 veces seguidas para contar
+            
             pinchFrames = if (ratio < 0.3f) pinchFrames + 1 else 0
             pinching = if (pinching) ratio < 0.5f else pinchFrames >= 2
             lastSeen = now
-            hand = Hand((pts[4].x() + pts[8].x()) / 2f, (pts[4].y() + pts[8].y()) / 2f, pinching, open)
-        } else if (now - lastSeen > 300) { // un cuadro perdido no suelta el arrastre
+            
+            // <-- CORRECCIÓN AQUÍ: Mapeamos los 21 puntos normalizados (0.0 a 1.0)
+            val landmarksList = pts.map { Pair(it.x(), it.y()) }
+            
+            hand = Hand(
+                x = (pts[4].x() + pts[8].x()) / 2f, 
+                y = (pts[4].y() + pts[8].y()) / 2f, 
+                pinch = pinching, 
+                open = open,
+                landmarks = landmarksList // <-- PASAMOS LA LISTA COMPLETA
+            )
+        } else if (now - lastSeen > 300) {
             pinching = false
             pinchFrames = 0
             hand = null
         }
 
         if (detectObjects && frame++ % 10 == 0) {
-            // En objetos la caja viene en píxeles: se normaliza
             objects = objectDetector?.detectForVideo(mp, now)?.detections()?.map {
                 val b = it.boundingBox()
                 Pair((b.left + b.right) / 2f / bmp.width, b.bottom / bmp.height)
