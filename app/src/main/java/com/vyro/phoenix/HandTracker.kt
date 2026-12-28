@@ -137,10 +137,19 @@ class HandTracker(private val context: Context) {
             val xs = FloatArray(21) { pts[it].x() * bmp.width }
             val ys = FloatArray(21) { pts[it].y() * bmp.height }
             val (ratio, open) = VyroMath.handGesture(xs, ys)
-            
-            pinchFrames = if (ratio < 0.3f) pinchFrames + 1 else 0
-            pinching = if (pinching) ratio < 0.5f else pinchFrames >= 2
-            lastSeen = now
+
+            // Calcular distancia 3D real entre pulgar e índice
+            val thumbTip = pts[4]
+            val indexTip = pts[8]
+            val pinchDist3D = kotlin.math.sqrt(
+                kotlin.math.pow((thumbTip.x() - indexTip.x()).toDouble(), 2.0) +
+                kotlin.math.pow((thumbTip.y() - indexTip.y()).toDouble(), 2.0) +
+                kotlin.math.pow((thumbTip.z() - indexTip.z()).toDouble(), 2.0)
+            )
+
+            // Usar distancia 3D en vez de ratio 2D para más precisión
+            pinchFrames = if (pinchDist3D < 0.05) pinchFrames + 1 else 0
+            pinching = if (pinching) pinchDist3D < 0.08 else pinchFrames >= 2
             
             // <-- CORRECCIÓN AQUÍ: Mapeamos los 21 puntos normalizados (0.0 a 1.0)
             val landmarksList = pts.map { Pair(it.x(), it.y()) }
