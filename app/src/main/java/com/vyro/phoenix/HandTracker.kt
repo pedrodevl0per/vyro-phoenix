@@ -13,7 +13,6 @@ import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
 
-/** La detección corre en su propio hilo para no frenar el giro. Coordenadas 0..1. */
 class HandTracker(private val context: Context) {
 
     var onStatus: ((String) -> Unit)? = null
@@ -27,26 +26,18 @@ class HandTracker(private val context: Context) {
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val busy = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    
-                // Calcular distancia 3D real entre pulgar e índice (sin usar pow)
-            val thumbTip = pts[4]
-            val indexTip = pts[8]
-            
-            val dx = (thumbTip.x() - indexTip.x()).toDouble()
-            val dy = (thumbTip.y() - indexTip.y()).toDouble()
-            val dz = (thumbTip.z() - indexTip.z()).toDouble()
-            
-            // Teorema de Pitágoras en 3D
-            val pinchDist3D = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
-
-            // Usar distancia 3D en vez de ratio 2D para más precisión
-            pinchFrames = if (pinchDist3D < 0.05) pinchFrames + 1 else 0
-            pinching = if (pinching) pinchDist3D < 0.08 else pinchFrames >= 2
+    // Clase Hand con la propiedad landmarks incluida
+    class Hand(
+        val x: Float, 
+        val y: Float, 
+        val pinch: Boolean, 
+        val open: Boolean,
+        val landmarks: List<Pair<Float, Float>>? = null
+    )
 
     private var pinching = false
     private var pinchFrames = 0
-    /** Milisegundos entre detecciones; el renderer lo sube si faltan FPS. */
-    @Volatile var interval = 45L
+    @Volatile var interval = 50L
     private var lastSeen = 0L
 
     @Volatile var hand: Hand? = null
@@ -142,20 +133,19 @@ class HandTracker(private val context: Context) {
             val ys = FloatArray(21) { pts[it].y() * bmp.height }
             val (ratio, open) = VyroMath.handGesture(xs, ys)
 
-            // Calcular distancia 3D real entre pulgar e índice
+            // Calcular distancia 3D real entre pulgar e índice (SIN usar pow, multiplicando directo)
             val thumbTip = pts[4]
             val indexTip = pts[8]
-            val pinchDist3D = kotlin.math.sqrt(
-                kotlin.math.pow((thumbTip.x() - indexTip.x()).toDouble(), 2.0) +
-                kotlin.math.pow((thumbTip.y() - indexTip.y()).toDouble(), 2.0) +
-                kotlin.math.pow((thumbTip.z() - indexTip.z()).toDouble(), 2.0)
-            )
+            val dx = (thumbTip.x() - indexTip.x()).toDouble()
+            val dy = (thumbTip.y() - indexTip.y()).toDouble()
+            val dz = (thumbTip.z() - indexTip.z()).toDouble()
+            val pinchDist3D = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
 
-            // Usar distancia 3D en vez de ratio 2D para más precisión
+            // Usar distancia 3D para más precisión
             pinchFrames = if (pinchDist3D < 0.05) pinchFrames + 1 else 0
             pinching = if (pinching) pinchDist3D < 0.08 else pinchFrames >= 2
             
-            // <-- CORRECCIÓN AQUÍ: Mapeamos los 21 puntos normalizados (0.0 a 1.0)
+            // Mapeamos los 21 puntos normalizados
             val landmarksList = pts.map { Pair(it.x(), it.y()) }
             
             hand = Hand(
@@ -163,7 +153,7 @@ class HandTracker(private val context: Context) {
                 y = (pts[4].y() + pts[8].y()) / 2f, 
                 pinch = pinching, 
                 open = open,
-                landmarks = landmarksList // <-- PASAMOS LA LISTA COMPLETA
+                landmarks = landmarksList
             )
         } else if (now - lastSeen > 300) {
             pinching = false
