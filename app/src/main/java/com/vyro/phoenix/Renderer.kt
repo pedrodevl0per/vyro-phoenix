@@ -538,36 +538,53 @@ class Renderer : GLSurfaceView.Renderer {
         bmp.recycle()
     }
 
-    private fun updateView() {
-        val s = sensorProvider?.invoke()
-        val c = cameraProvider?.invoke()
-        val useFlow = forceFlow || (s != null && !s.hasGyro)
-        c?.needFlow = useFlow
-        val m = s?.matrix
+        private fun updateView() {
+            val s = sensorProvider?.invoke()
+            val c = cameraProvider?.invoke()
+            val useFlow = forceFlow || (s != null && !s.hasGyro)
+            c?.needFlow = useFlow
+            val m = s?.matrix
 
-        Matrix.setIdentityM(view, 0)
-        Matrix.rotateM(view, 0, -touchPitch, 1f, 0f, 0f)
-        if (!useFlow && m != null) {
-            VyroMath.viewFromSensor(m, displayDeg, tmp)
-            if (needRecenter) { baseYaw = VyroMath.yawOfView(tmp); needRecenter = false }
-            Matrix.multiplyMM(eyeView, 0, view, 0, tmp, 0)
-            System.arraycopy(eyeView, 0, view, 0, 16)
-            Matrix.rotateM(view, 0, baseYaw, 0f, 1f, 0f)
-            tracking = "giroscopio"
-        } else {
+            // 1. Definimos 'now' y 'dt' AL PRINCIPIO para que estén disponibles en todo el bloque
             val now = System.nanoTime()
             val dt = ((now - lastFrameNs) / 1e9f).coerceIn(0.001f, 0.1f)
             lastFrameNs = now
-            val flow = if (useFlow) c?.getFlowYaw() ?: 0f else 0f
-            val delta = (flow - lastFlow) * camGain
-            lastFlow = flow
-            val heading = if (compass && useFlow) s?.heading(displayDeg) else null
-            camYaw = yawFusion.update(delta, heading)
-            shownYaw += (camYaw - shownYaw) * 0.45f
-            if (needRecenter && useFlow) { baseYaw = camYaw; shownYaw = camYaw; needRecenter = false }
+
+            Matrix.setIdentityM(view, 0)
+            Matrix.rotateM(view, 0, -touchPitch, 1f, 0f, 0f)
+        
+            if (!useFlow && m != null) {
+                VyroMath.viewFromSensor(m, displayDeg, tmp)
+                if (needRecenter) { baseYaw = VyroMath.yawOfView(tmp); needRecenter = false }
+                Matrix.multiplyMM(eyeView, 0, view, 0, tmp, 0)
+                System.arraycopy(eyeView, 0, view, 0, 16)
+                Matrix.rotateM(view, 0, baseYaw, 0f, 1f, 0f)
+                tracking = "giroscopio"
+            } else {
+                val flow = if (useFlow) c?.getFlowYaw() ?: 0f else 0f
+                val delta = (flow - lastFlow) * camGain
+                lastFlow = flow
+                val heading = if (compass && useFlow) s?.heading(displayDeg) else null
+                camYaw = yawFusion.update(delta, heading)
+                shownYaw += (camYaw - shownYaw) * 0.45f
+            
+                if (needRecenter && useFlow) { 
+                    baseYaw = camYaw
+                    shownYaw = camYaw
+                    needRecenter = false 
+            }
+            
+            // 2. Definimos roll y pitch UNA SOLA VEZ aquí, usando la firma original de 2 argumentos
             val roll = rollFilter.filter(if (s != null) VyroMath.rollFromGravity(s.gx, s.gy, displayDeg) else 0f, dt)
             val pitch = pitchFilter.filter(s?.pitch ?: 0f, dt)
-            Matrix.rotateM(view, 0, roll, 0f, 0f, 1f)
+            
+            // 3. AQUÍ ESTÁ LA MAGIA (Bloqueo de Horizonte):
+            // Si estamos en modo VR (stereoMode = true), IGNORAMOS la rotación de roll.
+            // El mundo se mantiene "plano" aunque el usuario ladee la cabeza.
+            if (!stereoMode) {
+                Matrix.rotateM(view, 0, roll, 0f, 0f, 1f)
+            }
+            
             Matrix.rotateM(view, 0, -pitch, 1f, 0f, 0f)
             Matrix.rotateM(view, 0, -(shownYaw - baseYaw), 0f, 1f, 0f)
             tracking = if (c?.hasReferences() == true) "giro estimado" else "sin referencias visuales"
