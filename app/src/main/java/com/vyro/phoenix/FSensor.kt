@@ -38,7 +38,7 @@ class MedianFilter(private val window: Int = 3) {
 }
 
 /** Fusión complementaria: el giroscopio responde al instante; gravedad y brújula quitan la deriva. */
-class ComplementaryFusion(private val timeConstant: Float = 0.5f) {
+class ComplementaryFusion(private val timeConstant: Float = 1.5f) {
 
     private var q: FloatArray? = null // w, x, y, z: del celular al mundo (este, norte, arriba)
     private var lastNs = 0L
