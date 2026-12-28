@@ -61,7 +61,7 @@ class Renderer : GLSurfaceView.Renderer {
     private val dwellTimeMs = 1500L
     private var lastScrollY = 0f
 
-    @Volatile var vrFov = 90f
+    @Volatile var vrFov = 95f
     @Volatile var lensShift = 0f
     @Volatile var imageSize = 0.9f
     @Volatile var camZoom = 1f
@@ -116,9 +116,9 @@ class Renderer : GLSurfaceView.Renderer {
     @Volatile var flipX = false
     @Volatile var displayDeg = 90
     @Volatile var camExtraDeg = 0
-    @Volatile var ipd = 0.064f
-    @Volatile var distortionK1 = 0.18f
-    var distortionK2 = 0.05f
+    @Volatile var ipd = 0.062f
+    @Volatile var distortionK1 = 0.22f
+    var distortionK2 = 0.08f
     @Volatile var vignette = 0.2f
     @Volatile var lockWorld = true
     @Volatile var dwellSeconds = 2.2f
