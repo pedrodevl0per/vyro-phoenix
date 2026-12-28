@@ -27,22 +27,26 @@ class HandTracker(private val context: Context) {
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val busy = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    /** 
-     * Punto entre pulgar e índice (0..1), estado de pellizco, palma abierta 
-     * y la lista completa de los 21 landmarks para dibujar el esqueleto y gestos avanzados.
-     */
-    class Hand(
-        val x: Float, 
-        val y: Float, 
-        val pinch: Boolean, 
-        val open: Boolean,
-        val landmarks: List<Pair<Float, Float>>? = null // <-- AÑADIDO
-    )
+    
+                // Calcular distancia 3D real entre pulgar e índice (sin usar pow)
+            val thumbTip = pts[4]
+            val indexTip = pts[8]
+            
+            val dx = (thumbTip.x() - indexTip.x()).toDouble()
+            val dy = (thumbTip.y() - indexTip.y()).toDouble()
+            val dz = (thumbTip.z() - indexTip.z()).toDouble()
+            
+            // Teorema de Pitágoras en 3D
+            val pinchDist3D = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+
+            // Usar distancia 3D en vez de ratio 2D para más precisión
+            pinchFrames = if (pinchDist3D < 0.05) pinchFrames + 1 else 0
+            pinching = if (pinching) pinchDist3D < 0.08 else pinchFrames >= 2
 
     private var pinching = false
     private var pinchFrames = 0
     /** Milisegundos entre detecciones; el renderer lo sube si faltan FPS. */
-    @Volatile var interval = 50L
+    @Volatile var interval = 45L
     private var lastSeen = 0L
 
     @Volatile var hand: Hand? = null
