@@ -133,17 +133,25 @@ class HandTracker(private val context: Context) {
             val ys = FloatArray(21) { pts[it].y() * bmp.height }
             val (ratio, open) = VyroMath.handGesture(xs, ys)
 
-            // Calcular distancia 3D real entre pulgar e índice (SIN usar pow, multiplicando directo)
+            // Calcular distancia 2D entre pulgar e índice (Mucho más estable que 3D en cámaras de celular)
             val thumbTip = pts[4]
             val indexTip = pts[8]
             val dx = (thumbTip.x() - indexTip.x()).toDouble()
             val dy = (thumbTip.y() - indexTip.y()).toDouble()
-            val dz = (thumbTip.z() - indexTip.z()).toDouble()
-            val pinchDist3D = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+            val pinchDist2D = kotlin.math.sqrt(dx * dx + dy * dy)
 
-            // Usar distancia 3D para más precisión
-            pinchFrames = if (pinchDist3D < 0.05) pinchFrames + 1 else 0
-            pinching = if (pinching) pinchDist3D < 0.08 else pinchFrames >= 2
+            // Histeresis mejorada:
+            // < 0.08 cuenta como pellizco (fácil de cerrar)
+            // Pero requiere > 0.12 para soltarse (evita que se abra con un micro-temblor)
+            pinchFrames = if (pinchDist2D < 0.08) pinchFrames + 1 else 0
+            
+            if (pinching) {
+                // Si ya está pellizcando, solo se suelta si se separan bastante
+                pinching = pinchDist2D < 0.12 
+            } else {
+                // Si no está pellizcando, se activa con 2 frames consecutivos para evitar falsos positivos
+                pinching = pinchFrames >= 2 
+            }
             
             // Mapeamos los 21 puntos normalizados
             val landmarksList = pts.map { Pair(it.x(), it.y()) }
