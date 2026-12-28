@@ -9,6 +9,8 @@ App de Android de realidad mixta para visor VR Box. Rewrite nativo en Kotlin + O
 ## Versión
 App nueva (`com.vyro.phoenix`), no hace falta desinstalar VYRO Official (`com.vyro`).
 
+## IMPORTANTE: ¡NO ES NECESARIO UN GIROSCOPIO! ¡TENEMOS UNO VIRTUAL INTEGRADO A PARTIR DE LA 0.1 PRE-ALPHA!
+
 ## Requisitos
 - Android 8.0+ (minSdk 26)
 - 4 GB RAM mínimo, 6 GB recomendado
