@@ -41,6 +41,7 @@ class Renderer : GLSurfaceView.Renderer {
     private val uiTexMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
     private var uiVisible = false
     private var uiYaw = 0f
+    private val hapticManager = HapticManager(context)
     
     @Volatile var uiDistance = 2.2f
     @Volatile var uiHeight = 0f
