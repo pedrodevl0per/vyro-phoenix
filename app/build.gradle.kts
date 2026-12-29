@@ -51,5 +51,5 @@ dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("com.google.mediapipe:tasks-vision:0.10.14")
-    implementation("com.google.code.gson:gson:2.10.1")
+    implementation 'com.google.code.gson:gson:2.10.1'
 }
