@@ -227,8 +227,8 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
     private var handleTex = 0
     private var uiBarTex = 0
 
-    private val dockLabels = listOf("Apps","YouTube","Spotify","Wiki","Galería","Reloj","Pizarra","Escanear","Juego","Guardar","Cargar","Ajustes")
-    private val dockIcons = listOf("▦","▶","♫","W","▣","◷","✎","⬚","🎮","💾","📂","⚙")
+    private val dockLabels = listOf("Apps","YouTube","Spotify","Wiki","Galería","Reloj","Pizarra","Escanear","Juego","Ajustes")
+    private val dockIcons = listOf("▦","▶","♫","W","▣","◷","✎","⬚","🎮","⚙")
     private val dockRects = ArrayList<RectF>()
 
     private var panelVisible = false
