@@ -809,7 +809,7 @@ class Renderer : GLSurfaceView.Renderer {
     val (tx, ty) = imageToNdc(Pair(mainHand.x, mainHand.y))
     if (!cursorOn) { cursorX = tx; cursorY = ty; cursorOn = true }
     
-    val k = (0.15f + hypot(tx - cursorX, ty - cursorY) * 3f).coerceAtMost(0.8f)
+    val k = (0.4f + hypot(tx - cursorX, ty - cursorY) * 5f).coerceAtMost(0.95f)  // Era 0.15f a 0.8f
     cursorX += (tx - cursorX) * k
     cursorY += (ty - cursorY) * k
     handNdc = Pair(cursorX, cursorY)
