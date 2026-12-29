@@ -1276,53 +1276,58 @@ class Renderer : GLSurfaceView.Renderer {
         }
     }
 
-private fun drawHandSkeleton() {
-    val h = handState ?: return
-    val landmarks = h.landmarks ?: return
-    if (landmarks.size < 21) return
+    private fun drawHandSkeleton() {
+        val h = handState ?: return
+        val landmarks = h.landmarks ?: return
+        if (landmarks.size < 21) return
 
-    val wrist = landmarks[0]
-    val middleMcp = landmarks[9]
-    val handSize = kotlin.math.hypot(
-        (middleMcp.first - wrist.first).toDouble(),
-        (middleMcp.second - wrist.second).toDouble()
-    )
-    val handWorldSize = 0.18f
-    val distance = handWorldSize / handSize.toFloat().coerceAtLeast(0.01f)
+        // Distancia fija cómoda para ver el holograma de la mano (1.5 metros frente a la cámara)
+        val distance = 1.5f 
 
-    val connections = listOf(
-        0 to 1, 1 to 2, 2 to 3, 3 to 4,
-        0 to 5, 5 to 6, 6 to 7, 7 to 8,
-        0 to 9, 9 to 10, 10 to 11, 11 to 12,
-        0 to 13, 13 to 14, 14 to 15, 15 to 16,
-        0 to 17, 17 to 18, 18 to 19, 19 to 20
-    )
+        val connections = listOf(
+            0 to 1, 1 to 2, 2 to 3, 3 to 4,
+            0 to 5, 5 to 6, 6 to 7, 7 to 8,
+            0 to 9, 9 to 10, 10 to 11, 11 to 12,
+            0 to 13, 13 to 14, 14 to 15, 15 to 16,
+            0 to 17, 17 to 18, 18 to 19, 19 to 20
+        )
 
-    GLES20.glEnable(GLES20.GL_BLEND)
-    GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-    GLES20.glLineWidth(4f)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glLineWidth(4f)
 
-    for ((start, end) in connections) {
-        val p1 = landmarkToWorld(landmarks[start], distance)
-        val p2 = landmarkToWorld(landmarks[end], distance)
-        val lineVerts = floats(p1[0], p1[1], p1[2], p2[0], p2[1], p2[2])
-        
-        Matrix.setIdentityM(model, 0)
-        Matrix.multiplyMM(tmp, 0, eyeView, 0, model, 0)
-        Matrix.multiplyMM(mvp, 0, proj, 0, tmp, 0)
-        
-        drawColor(lineVerts, GLES20.GL_LINES, 2, 0f, 0.9f, 1f, 0.7f)
+        for ((start, end) in connections) {
+            val p1 = landmarkToWorld(landmarks[start], distance)
+            val p2 = landmarkToWorld(landmarks[end], distance)
+            val lineVerts = floats(p1[0], p1[1], p1[2], p2[0], p2[1], p2[2])
+            
+            // Usar la matriz de vista actual (para que rote con la cabeza, pero se quede en el mundo)
+            Matrix.setIdentityM(model, 0)
+            Matrix.multiplyMM(tmp, 0, eyeView, 0, model, 0)
+            Matrix.multiplyMM(mvp, 0, proj, 0, tmp, 0)
+            
+            drawColor(lineVerts, GLES20.GL_LINES, 2, 0f, 0.9f, 1f, 0.7f)
+        }
+        GLES20.glDisable(GLES20.GL_BLEND)
     }
-    GLES20.glDisable(GLES20.GL_BLEND)
-}
 
-private fun landmarkToWorld(landmark: Pair<Float, Float>, distance: Float): FloatArray {
-    val x = (landmark.first - 0.5f) * distance * camAspect
-    val y = (0.5f - landmark.second) * distance
-    val z = -distance
-    return floatArrayOf(x, y, z)
-}
-
+    private fun landmarkToWorld(landmark: Pair<Float, Float>, distance: Float): FloatArray {
+        // 1. Aplicar el MISMO ajuste de espejo que usa la cámara y el cursor
+        val rawX = if (flipX) 1f - landmark.first else landmark.first
+        
+        // 2. Calcular X e Y exactamente como lo hace imageToNdc (que ya sabemos que funciona)
+        val ndcX = (rawX - 0.5f) * 2f / camScaleX * bgScale
+        val ndcY = (0.5f - landmark.second) * 2f / camScaleY * bgScale
+        
+        // 3. Proyectar a 3D. Multiplicamos por 'distance' para que el tamaño visual 
+        // se mantenga consistente sin importar qué tan lejos lo dibujemos.
+        val worldX = ndcX * distance
+        val worldY = ndcY * distance
+        val worldZ = -distance
+        
+        return floatArrayOf(worldX, worldY, worldZ)
+    }
+    
     private fun buildProgram(vs: String, fs: String): Int {
         val v = compile(GLES20.GL_VERTEX_SHADER, vs)
         val f = compile(GLES20.GL_FRAGMENT_SHADER, fs)
