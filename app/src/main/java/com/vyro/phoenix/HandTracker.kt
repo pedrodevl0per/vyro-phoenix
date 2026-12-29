@@ -37,7 +37,7 @@ class HandTracker(private val context: Context) {
 
     private var pinching = false
     private var pinchFrames = 0
-    @Volatile var interval = 50L
+    @Volatile var interval = 25L
     private var lastSeen = 0L
 
     @Volatile var hands: List<Hand> = emptyList()
@@ -53,16 +53,16 @@ class HandTracker(private val context: Context) {
         val status = StringBuilder()
         try {
            handLandmarker = HandLandmarker.createFromOptions(
-                context,
-                HandLandmarker.HandLandmarkerOptions.builder()
-                    .setBaseOptions(base("hand_landmarker.task"))
-                    .setRunningMode(RunningMode.VIDEO)
-                    .setNumHands(2) // Cambiado de 1 a 2
-                    .setMinHandDetectionConfidence(0.6f)
-                    .setMinHandPresenceConfidence(0.6f)
-                    .setMinTrackingConfidence(0.5f)
-                    .build()
-        )
+               context,
+               HandLandmarker.HandLandmarkerOptions.builder()
+                   .setBaseOptions(base("hand_landmarker.task"))
+                   .setRunningMode(RunningMode.VIDEO)
+                   .setNumHands(1)
+                   .setMinHandDetectionConfidence(0.75f)  // Era 0.6f - más estricto
+                   .setMinHandPresenceConfidence(0.75f)   // Era 0.6f - más estricto
+                   .setMinTrackingConfidence(0.6f)        // Era 0.5f - más estricto
+                   .build()
+           )
             status.append("Manos: OK")
         } catch (e: Throwable) {
             Log.e("VYRO", "HandLandmarker", e)
