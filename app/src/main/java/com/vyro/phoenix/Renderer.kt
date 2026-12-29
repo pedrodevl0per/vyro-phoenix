@@ -101,6 +101,10 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
     private var camTex = 0
     private var panelTex = 0
     @Volatile private var camAspect = 16f / 9f
+    @Volatile var adaptiveGamma = 1.0f
+    @Volatile var adaptiveBrightness = 0.0f
+    private var postGamma = 0
+    private var postBrightness = 0
 
     var onDockClick: ((Int) -> Unit)? = null
     var onMessage: ((String) -> Unit)? = null
@@ -385,32 +389,46 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
         texSampler = GLES20.glGetUniformLocation(progTex, "uTex")
 
         progPost = buildProgram(
-            "attribute vec2 aPos; attribute vec2 aUv; varying vec2 vUv; void main(){ vUv=aUv; gl_Position=vec4(aPos,0.0,1.0); }",
-            """
-            precision highp float;
-            varying vec2 vUv;
-            uniform sampler2D uTex;
-            uniform float uK1;
-            uniform float uK2;
-            uniform float uVig;
-            uniform vec2 uCenter;
-            uniform float uSize;
-            uniform float uAspect;
-            void main() {
-                vec2 p = vUv * 2.0 - 1.0 - uCenter;
-                vec2 q = vec2(p.x * uAspect, p.y);
-                float r2 = dot(q, q);
-                float f = 1.0 + uK1 * r2 + uK2 * r2 * r2;
-                vec2 uv = p * f / uSize * 0.5 + 0.5;
-                if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
-                    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-                } else {
-                    float vig = clamp(1.0 - uVig * r2 * 0.5, 0.0, 1.0);
-                    gl_FragColor = vec4(texture2D(uTex, uv).rgb * vig, 1.0);
-                }
-            }
-            """.trimIndent()
-        )
+    "attribute vec2 aPos; attribute vec2 aUv; varying vec2 vUv; void main() { vUv=aUv; gl_Position=vec4(aPos,0.0,1.0); }",
+    """
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uTex;
+    uniform float uK1;
+    uniform float uK2;
+    uniform float uVig;
+    uniform vec2 uCenter;
+    uniform float uSize;
+    uniform float uAspect;
+    uniform float uGamma; // NUEVO: gamma adaptativo
+    uniform float uBrightness; // NUEVO: brillo adaptativo
+    
+    void main() {
+        vec2 p = vUv * 2.0 - 1.0 - uCenter;
+        vec2 q = vec2(p.x * uAspect, p.y);
+        float r2 = dot(q, q);
+        float f = 1.0 + uK1 * r2 + uK2 * r2 * r2;
+        vec2 uv = p * f / uSize * 0.5 + 0.5;
+        
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+            gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+        } else {
+            vec4 color = texture2D(uTex, uv);
+            
+            // Aplicar ajuste de gamma
+            color.rgb = pow(color.rgb, vec3(1.0 / uGamma));
+            
+            // Aplicar ajuste de brillo
+            color.rgb += uBrightness;
+            color.rgb = clamp(color.rgb, 0.0, 1.0);
+            
+            // Viñeta
+            float vig = clamp(1.0 - uVig * r2 * 0.5, 0.0, 1.0);
+            gl_FragColor = vec4(color.rgb * vig, 1.0);
+        }
+    }
+    """.trimIndent()
+)
         postPos = GLES20.glGetAttribLocation(progPost, "aPos")
         postUv = GLES20.glGetAttribLocation(progPost, "aUv")
         postTex = GLES20.glGetUniformLocation(progPost, "uTex")
