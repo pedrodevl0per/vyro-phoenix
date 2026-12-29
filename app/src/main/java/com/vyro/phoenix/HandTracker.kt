@@ -40,7 +40,7 @@ class HandTracker(private val context: Context) {
     @Volatile var interval = 50L
     private var lastSeen = 0L
 
-    @Volatile var hand: Hand? = null
+    @Volatile var hands: List<Hand> = emptyList()
         private set
     @Volatile var objects: List<Pair<Float, Float>> = emptyList()
         private set
@@ -52,17 +52,17 @@ class HandTracker(private val context: Context) {
         tried = true
         val status = StringBuilder()
         try {
-            handLandmarker = HandLandmarker.createFromOptions(
+           handLandmarker = HandLandmarker.createFromOptions(
                 context,
                 HandLandmarker.HandLandmarkerOptions.builder()
                     .setBaseOptions(base("hand_landmarker.task"))
                     .setRunningMode(RunningMode.VIDEO)
-                    .setNumHands(1)
+                    .setNumHands(2) // Cambiado de 1 a 2
                     .setMinHandDetectionConfidence(0.6f)
                     .setMinHandPresenceConfidence(0.6f)
                     .setMinTrackingConfidence(0.5f)
                     .build()
-            )
+        )
             status.append("Manos: OK")
         } catch (e: Throwable) {
             Log.e("VYRO", "HandLandmarker", e)
@@ -115,79 +115,59 @@ class HandTracker(private val context: Context) {
     }
 
     private fun detect(raw: Bitmap, degrees: Float, now: Long) {
-        if (!tried) init()
-        if (handLandmarker == null && objectDetector == null) return
+    if (!tried) init()
+    if (handLandmarker == null && objectDetector == null) return
+    
+    val m = Matrix().apply { postRotate(degrees) }
+    val bmp = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+    val mp = BitmapImageBuilder(bmp).build()
+
+    val allHands = handLandmarker?.detectForVideo(mp, now)?.landmarks()
+    
+    if (allHands != null && allHands.isNotEmpty()) {
+        // Procesar ambas manos
+        hands = allHands.take(2).map { pts ->
+            if (kotlin.math.hypot(
+                    (pts[9].x() - pts[0].x()) * bmp.width, (pts[9].y() - pts[0].y()) * bmp.height
+                ) > bmp.width * 0.04f
+            ) {
+                val xs = FloatArray(21) { pts[it].x() * bmp.width }
+                val ys = FloatArray(21) { pts[it].y() * bmp.height }
+                val (ratio, open) = VyroMath.handGesture(xs, ys)
+
+                val thumbTip = pts[4]
+                val indexTip = pts[8]
+                val dx = (thumbTip.x() - indexTip.x()).toDouble()
+                val dy = (thumbTip.y() - indexTip.y()).toDouble()
+                val pinchDist2D = kotlin.math.sqrt(dx * dx + dy * dy)
+
+                val pinchFrames = if (pinchDist2D < 0.08) pinchFrames + 1 else 0
+                val pinching = if (pinching) pinchDist2D < 0.12 else pinchFrames >= 2
+                
+                val landmarksList = pts.map { Pair(it.x(), it.y()) }
+                
+                Hand(
+                    x = (pts[4].x() + pts[8].x()) / 2f, 
+                    y = (pts[4].y() + pts[8].y()) / 2f, 
+                    pinch = pinching, 
+                    open = open,
+                    landmarks = landmarksList
+                )
+            } else null
+        }.filterNotNull()
         
-        val m = Matrix().apply { postRotate(degrees) }
-        val bmp = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
-        val mp = BitmapImageBuilder(bmp).build()
-
-        val hands = handLandmarker?.detectForVideo(mp, now)?.landmarks()
-        val pts = hands?.firstOrNull()
-        
-        if (pts != null && kotlin.math.hypot(
-                (pts[9].x() - pts[0].x()) * bmp.width, (pts[9].y() - pts[0].y()) * bmp.height
-            ) > bmp.width * 0.04f
-        ) {
-            val xs = FloatArray(21) { pts[it].x() * bmp.width }
-            val ys = FloatArray(21) { pts[it].y() * bmp.height }
-            val (ratio, open) = VyroMath.handGesture(xs, ys)
-
-            // Calcular distancia 2D entre pulgar e índice (Mucho más estable que 3D en cámaras de celular)
-            val thumbTip = pts[4]
-            val indexTip = pts[8]
-            val dx = (thumbTip.x() - indexTip.x()).toDouble()
-            val dy = (thumbTip.y() - indexTip.y()).toDouble()
-            val pinchDist2D = kotlin.math.sqrt(dx * dx + dy * dy)
-
-            // Histeresis mejorada:
-            // < 0.08 cuenta como pellizco (fácil de cerrar)
-            // Pero requiere > 0.12 para soltarse (evita que se abra con un micro-temblor)
-            pinchFrames = if (pinchDist2D < 0.08) pinchFrames + 1 else 0
-            
-            if (pinching) {
-                // Si ya está pellizcando, solo se suelta si se separan bastante
-                pinching = pinchDist2D < 0.12 
-            } else {
-                // Si no está pellizcando, se activa con 2 frames consecutivos para evitar falsos positivos
-                pinching = pinchFrames >= 2 
-            }
-            
-            // Mapeamos los 21 puntos normalizados
-            val landmarksList = pts.map { Pair(it.x(), it.y()) }
-            
-            hand = Hand(
-                x = (pts[4].x() + pts[8].x()) / 2f, 
-                y = (pts[4].y() + pts[8].y()) / 2f, 
-                pinch = pinching, 
-                open = open,
-                landmarks = landmarksList
-            )
-        } else if (now - lastSeen > 300) {
-            pinching = false
-            pinchFrames = 0
-            hand = null
-        }
-
-        if (detectObjects && frame++ % 10 == 0) {
-            objects = objectDetector?.detectForVideo(mp, now)?.detections()?.map {
-                val b = it.boundingBox()
-                Pair((b.left + b.right) / 2f / bmp.width, b.bottom / bmp.height)
-            } ?: emptyList()
-        } else if (!detectObjects) {
-            objects = emptyList()
-        }
-        mp.close()
+        lastSeen = now
+    } else if (now - lastSeen > 300) {
+        hands = emptyList()
     }
 
-    fun close() {
-        if (worker.isShutdown) return
-        worker.execute {
-            try { handLandmarker?.close() } catch (_: Throwable) {}
-            try { objectDetector?.close() } catch (_: Throwable) {}
-            handLandmarker = null
-            objectDetector = null
-        }
-        worker.shutdown()
+    if (detectObjects && frame++ % 10 == 0) {
+        objects = objectDetector?.detectForVideo(mp, now)?.detections()?.map {
+            val b = it.boundingBox()
+            Pair((b.left + b.right) / 2f / bmp.width, b.bottom / bmp.height)
+        } ?: emptyList()
+    } else if (!detectObjects) {
+        objects = emptyList()
     }
+    mp.close()
 }
