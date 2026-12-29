@@ -55,6 +55,42 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
     private val uiBarY get() = uiY + uiH / 2f + 0.09f
     private var dockYaw = 0f
     private var dockOff = 0f
+    // NUEVO: Obtener estado actual para guardar en un espacio
+    fun getCurrentState(): SpaceState {
+        return SpaceState(
+            name = "Espacio ${System.currentTimeMillis()}",
+            dockYaw = dockYaw,
+            dockOff = dockOff,
+            uiYaw = uiYaw,
+            uiOff = uiOff,
+            uiScale = uiScale,
+            panelYaw = panelYaw,
+            panelOff = panelOff,
+            panelScale = panelScale,
+            vrFov = vrFov,
+            ipd = ipd,
+            distortionK1 = distortionK1,
+            distortionK2 = distortionK2,
+            vignette = vignette
+        )
+    }
+
+    // NUEVO: Aplicar estado de un espacio
+    fun applyState(state: SpaceState) {
+        dockYaw = state.dockYaw
+        dockOff = state.dockOff
+        uiYaw = state.uiYaw
+        uiOff = state.uiOff
+        uiScale = state.uiScale
+        panelYaw = state.panelYaw
+        panelOff = state.panelOff
+        panelScale = state.panelScale
+        vrFov = state.vrFov
+        ipd = state.ipd
+        distortionK1 = state.distortionK1
+        distortionK2 = state.distortionK2
+        vignette = state.vignette
+    }
     
     // Variables de gestos avanzados
     private var dwellTarget = 0
@@ -117,6 +153,8 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
     var onPanelClose: (() -> Unit)? = null
     var onUiClose: (() -> Unit)? = null
     var onPanelRecreated: (() -> Unit)? = null
+    var onSaveSpace: ((Int) -> Unit)? = null
+    var onLoadSpace: ((Int) -> Unit)? = null
 
     @Volatile var forceFlow = false
     @Volatile var stereoMode = false
