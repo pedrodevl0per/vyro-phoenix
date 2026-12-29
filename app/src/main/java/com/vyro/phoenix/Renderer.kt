@@ -1,4 +1,4 @@
-package com.vyro.phoenix
+    package com.vyro.phoenix
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -838,8 +838,9 @@ class Renderer : GLSurfaceView.Renderer {
                 pointed?.let { activate(currentTarget, it.second, it.third) }
                 dwellSince = now
                 showMessage("Activado por gesto")
+                hapticManager.activate() // Vibración al activar por dwell
             }
-        }
+        }        
 
         val landmarks = h.landmarks
         if (landmarks != null && landmarks.size >= 13) {
@@ -1003,45 +1004,40 @@ class Renderer : GLSurfaceView.Renderer {
     }
 
     private fun pointerUp(nx: Float, ny: Float) {
-        val target = downTarget
-        downTarget = 0 // Resetear inmediatamente
-        
-        if (isHandle(target)) return
-        
-        when {
-            // 1. Interacción con App Flotante (Shizuku)
-            target == 300 -> ui(MotionEvent.ACTION_UP, if (dragged) endUv else startUv)
-            
-            // 2. Swipe en el Panel de la App
-            target == 200 && dragged -> onPanelSwipe?.invoke(
-                (startUv.first * FloatingApp.W).toInt(), (startUv.second * FloatingApp.H).toInt(),
-                (endUv.first * FloatingApp.W).toInt(), (endUv.second * FloatingApp.H).toInt(),
-                SystemClock.uptimeMillis() - startTime
-            )
-            
-            // 3. Click simple en el Panel de la App
-            target == 200 -> activate(200, startUv.first, startUv.second)
-            
-            // 4. Click en Botones del Dock o Barra de Configuración (1 a 199)
-            // ¡Aquí estaba el bug! Ahora hacemos click aunque haya habido un micro-temblor
-            target in 1..199 -> {
-                if (!dragged) {
-                    activate(target, startUv.first, startUv.second)
-                }
+    val target = downTarget
+    downTarget = 0
+    
+    if (isHandle(target)) return
+    
+    when {
+        target == 300 -> {
+            ui(MotionEvent.ACTION_UP, if (dragged) endUv else startUv)
+            if (!dragged) hapticManager.click() // Vibración al hacer click en UI
+        }
+        target == 200 && dragged -> onPanelSwipe?.invoke(
+            (startUv.first * FloatingApp.W).toInt(), (startUv.second * FloatingApp.H).toInt(),
+            (endUv.first * FloatingApp.W).toInt(), (endUv.second * FloatingApp.H).toInt(),
+            SystemClock.uptimeMillis() - startTime
+        )
+        target == 200 -> activate(200, startUv.first, startUv.second)
+        target in 1..199 -> {
+            if (!dragged) {
+                activate(target, startUv.first, startUv.second)
             }
-            
-            // 5. Si no era un botón y no se arrastró, intentar limpiar basura o recenter
-            !dragged -> {
-                val t = if (gameMode) trashAt(nx, ny, 0.2f) else null
-                if (t != null) clean(t)
-                else {
-                    val now = SystemClock.uptimeMillis()
-                    if (now - lastTap < 350) recenter()
-                    lastTap = now
-                }
+        }
+        !dragged -> {
+            val t = if (gameMode) trashAt(nx, ny, 0.2f) else null
+            if (t != null) {
+                clean(t)
+                hapticManager.activate() // Vibración al limpiar basura
+            } else {
+                val now = SystemClock.uptimeMillis()
+                if (now - lastTap < 350) recenter()
+                lastTap = now
             }
         }
     }
+}
 
     private fun updateGaze() {
         val pointed = handNdc?.let { pick(it.first, it.second) }
