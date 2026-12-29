@@ -963,45 +963,74 @@ class Renderer : GLSurfaceView.Renderer {
         startX = nx; startY = ny; dragged = false
         startTime = SystemClock.uptimeMillis()
         val hit = pick(nx, ny)
-        downTarget = if (hit != null && (hit.first >= 200 || isHandle(hit.first))) hit.first else 0
-        if (hit != null && downTarget >= 200) {
+        
+        // Guardamos CUALQUIER target válido (dock, barra, panel, ui)
+        downTarget = hit?.first ?: 0
+        
+        if (hit != null) {
             startUv = Pair(hit.second, hit.third)
             endUv = startUv
+            // Enviar evento DOWN a la UI de Shizuku si corresponde
             if (downTarget == 300) ui(MotionEvent.ACTION_DOWN, startUv)
         }
     }
 
     private fun pointerMove(nx: Float, ny: Float) {
-        if (hypot(nx - startX, ny - startY) > 0.04f) dragged = true
-        if (isHandle(downTarget)) { moveWindow(downTarget, nx, ny); return }
+        // Umbral aumentado a 0.06f para dar margen al temblor natural de la mano en VR
+        // Solo se considera "arrastre real" si se mueve más que eso
+        if (hypot(nx - startX, ny - startY) > 0.06f) dragged = true
+        
+        // Si es un handle (barra para mover ventanas), mover la ventana directamente
+        if (isHandle(downTarget)) { 
+            moveWindow(downTarget, nx, ny)
+            return 
+        }
+        
         val uv = uvOn(downTarget, nx, ny) ?: return
         endUv = uv
-        if (downTarget == 300 && dragged) ui(MotionEvent.ACTION_MOVE, uv)
+        
+        // Enviar evento MOVE a la UI de Shizuku solo si realmente se está arrastrando
+        if (downTarget == 300 && dragged) {
+            ui(MotionEvent.ACTION_MOVE, uv)
+        }
     }
 
     private fun pointerUp(nx: Float, ny: Float) {
         val target = downTarget
-        downTarget = 0
+        downTarget = 0 // Resetear inmediatamente
+        
         if (isHandle(target)) return
+        
         when {
+            // 1. Interacción con App Flotante (Shizuku)
             target == 300 -> ui(MotionEvent.ACTION_UP, if (dragged) endUv else startUv)
+            
+            // 2. Swipe en el Panel de la App
             target == 200 && dragged -> onPanelSwipe?.invoke(
                 (startUv.first * FloatingApp.W).toInt(), (startUv.second * FloatingApp.H).toInt(),
                 (endUv.first * FloatingApp.W).toInt(), (endUv.second * FloatingApp.H).toInt(),
                 SystemClock.uptimeMillis() - startTime
             )
+            
+            // 3. Click simple en el Panel de la App
             target == 200 -> activate(200, startUv.first, startUv.second)
+            
+            // 4. Click en Botones del Dock o Barra de Configuración (1 a 199)
+            // ¡Aquí estaba el bug! Ahora hacemos click aunque haya habido un micro-temblor
+            target in 1..199 -> {
+                if (!dragged) {
+                    activate(target, startUv.first, startUv.second)
+                }
+            }
+            
+            // 5. Si no era un botón y no se arrastró, intentar limpiar basura o recenter
             !dragged -> {
                 val t = if (gameMode) trashAt(nx, ny, 0.2f) else null
                 if (t != null) clean(t)
                 else {
-                    val hit = pick(nx, ny)
-                    if (hit != null) { if (hit.first < 200) activate(hit.first, hit.second, hit.third) }
-                    else {
-                        val now = SystemClock.uptimeMillis()
-                        if (now - lastTap < 350) recenter()
-                        lastTap = now
-                    }
+                    val now = SystemClock.uptimeMillis()
+                    if (now - lastTap < 350) recenter()
+                    lastTap = now
                 }
             }
         }
