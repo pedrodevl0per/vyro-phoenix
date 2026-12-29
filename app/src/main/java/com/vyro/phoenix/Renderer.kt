@@ -1,4 +1,4 @@
-    package com.vyro.phoenix
+package com.vyro.phoenix
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -56,11 +56,12 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
     private var dockYaw = 0f
     private var dockOff = 0f
     
-    // Variables de gestos avanzados (declaradas una sola vez)
+    // Variables de gestos avanzados
     private var dwellTarget = 0
     private var dwellSince = 0L
     private val dwellTimeMs = 1500L
     private var lastScrollY = 0f
+    private val dwellTolerance = 0.08f // Tolerancia de zona para el dwell
 
     @Volatile var vrFov = 95f
     @Volatile var lensShift = 0f
@@ -89,6 +90,7 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
     private var statusTex = 0
     private var statusText = ""
     private var hover = -1
+    private var lastHover = -1
     private var cursorX = 0f
     private var cursorY = 0f
     private var cursorOn = false
@@ -232,7 +234,7 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
     private var gameMode = false
     private var score = 0
 
-    private class Trash(val x: Float, val z: Float)
+    private class Trash(val x: Float, val z: Float, val vx: Float = 0f, val vz: Float = 0f, val size: Float = 1f)
     private val trash = ArrayList<Trash>()
     private var handNdc: Pair<Float, Float>? = null
     private var handStates: List<HandTracker.Hand> = emptyList()
@@ -243,6 +245,9 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
 
     private var viewW = 1
     private var viewH = 1
+
+    // NUEVO: Buffers reutilizables para optimización de memoria
+    private val lineBufferCache = HashMap<Int, FloatBuffer>()
 
     private fun floats(vararg v: Float): FloatBuffer = ByteBuffer.allocateDirect(v.size * 4)
         .order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(v); position(0) }
@@ -324,13 +329,21 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
         val yaw = currentYaw()
         val cells = scannedCells().filter { hypot(it.first * 0.25f, it.second * 0.25f) > 1f }
         if (cells.size >= 8) {
-            cells.shuffled().take(6).forEach { trash.add(Trash((it.first + 0.5f) * 0.25f, (it.second + 0.5f) * 0.25f)) }
+            cells.shuffled().take(6).forEach { 
+                val vx = Random.nextFloat() * 0.02f - 0.01f // Movimiento aleatorio
+                val vz = Random.nextFloat() * 0.02f - 0.01f
+                val size = Random.nextFloat() * 0.5f + 0.75f // Tamaño variable
+                trash.add(Trash((it.first + 0.5f) * 0.25f, (it.second + 0.5f) * 0.25f, vx, vz, size))
+            }
             return
         }
         repeat(6) {
             val a = Math.toRadians((yaw + Random.nextDouble(-40.0, 40.0).toFloat()).toDouble())
             val d = Random.nextDouble(2.0, 3.4)
-            trash.add(Trash((-Math.sin(a) * d).toFloat(), (-Math.cos(a) * d).toFloat()))
+            val vx = Random.nextFloat() * 0.02f - 0.01f
+            val vz = Random.nextFloat() * 0.02f - 0.01f
+            val size = Random.nextFloat() * 0.5f + 0.75f
+            trash.add(Trash((-Math.sin(a) * d).toFloat(), (-Math.cos(a) * d).toFloat(), vx, vz, size))
         }
     }
 
@@ -389,46 +402,40 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
         texSampler = GLES20.glGetUniformLocation(progTex, "uTex")
 
         progPost = buildProgram(
-    "attribute vec2 aPos; attribute vec2 aUv; varying vec2 vUv; void main() { vUv=aUv; gl_Position=vec4(aPos,0.0,1.0); }",
-    """
-    precision highp float;
-    varying vec2 vUv;
-    uniform sampler2D uTex;
-    uniform float uK1;
-    uniform float uK2;
-    uniform float uVig;
-    uniform vec2 uCenter;
-    uniform float uSize;
-    uniform float uAspect;
-    uniform float uGamma; // NUEVO: gamma adaptativo
-    uniform float uBrightness; // NUEVO: brillo adaptativo
-    
-    void main() {
-        vec2 p = vUv * 2.0 - 1.0 - uCenter;
-        vec2 q = vec2(p.x * uAspect, p.y);
-        float r2 = dot(q, q);
-        float f = 1.0 + uK1 * r2 + uK2 * r2 * r2;
-        vec2 uv = p * f / uSize * 0.5 + 0.5;
-        
-        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
-            gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-        } else {
-            vec4 color = texture2D(uTex, uv);
+            "attribute vec2 aPos; attribute vec2 aUv; varying vec2 vUv; void main() { vUv=aUv; gl_Position=vec4(aPos,0.0,1.0); }",
+            """
+            precision highp float;
+            varying vec2 vUv;
+            uniform sampler2D uTex;
+            uniform float uK1;
+            uniform float uK2;
+            uniform float uVig;
+            uniform vec2 uCenter;
+            uniform float uSize;
+            uniform float uAspect;
+            uniform float uGamma;
+            uniform float uBrightness;
             
-            // Aplicar ajuste de gamma
-            color.rgb = pow(color.rgb, vec3(1.0 / uGamma));
-            
-            // Aplicar ajuste de brillo
-            color.rgb += uBrightness;
-            color.rgb = clamp(color.rgb, 0.0, 1.0);
-            
-            // Viñeta
-            float vig = clamp(1.0 - uVig * r2 * 0.5, 0.0, 1.0);
-            gl_FragColor = vec4(color.rgb * vig, 1.0);
-        }
-    }
-    """.trimIndent()
-)
+            void main() {
+                vec2 p = vUv * 2.0 - 1.0 - uCenter;
+                vec2 q = vec2(p.x * uAspect, p.y);
+                float r2 = dot(q, q);
+                float f = 1.0 + uK1 * r2 + uK2 * r2 * r2;
+                vec2 uv = p * f / uSize * 0.5 + 0.5;
+                
+                if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+                    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+                } else {
+                    vec4 color = texture2D(uTex, uv);
+                    color.rgb = pow(color.rgb, vec3(1.0 / uGamma));
+                    color.rgb += uBrightness;
+                    color.rgb = clamp(color.rgb, 0.0, 1.0);
+                    float vig = clamp(1.0 - uVig * r2 * 0.5, 0.0, 1.0);
+                    gl_FragColor = vec4(color.rgb * vig, 1.0);
+                }
+            }
+            """.trimIndent()
+        )
         postPos = GLES20.glGetAttribLocation(progPost, "aPos")
         postUv = GLES20.glGetAttribLocation(progPost, "aUv")
         postTex = GLES20.glGetUniformLocation(progPost, "uTex")
@@ -438,6 +445,8 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
         postCenter = GLES20.glGetUniformLocation(progPost, "uCenter")
         postSize = GLES20.glGetUniformLocation(progPost, "uSize")
         postAspect = GLES20.glGetUniformLocation(progPost, "uAspect")
+        postGamma = GLES20.glGetUniformLocation(progPost, "uGamma")
+        postBrightness = GLES20.glGetUniformLocation(progPost, "uBrightness")
 
         val dt = IntArray(4)
         GLES20.glGenTextures(4, dt, 0)
@@ -557,49 +566,44 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
         bmp.recycle()
     }
 
-        private fun updateView() {
-            val s = sensorProvider?.invoke()
-            val c = cameraProvider?.invoke()
-            val useFlow = forceFlow || (s != null && !s.hasGyro)
-            c?.needFlow = useFlow
-            val m = s?.matrix
+    private fun updateView() {
+        val s = sensorProvider?.invoke()
+        val c = cameraProvider?.invoke()
+        val useFlow = forceFlow || (s != null && !s.hasGyro)
+        c?.needFlow = useFlow
+        val m = s?.matrix
 
-            // 1. Definimos 'now' y 'dt' AL PRINCIPIO para que estén disponibles en todo el bloque
-            val now = System.nanoTime()
-            val dt = ((now - lastFrameNs) / 1e9f).coerceIn(0.001f, 0.1f)
-            lastFrameNs = now
+        val now = System.nanoTime()
+        val dt = ((now - lastFrameNs) / 1e9f).coerceIn(0.001f, 0.1f)
+        lastFrameNs = now
 
-            Matrix.setIdentityM(view, 0)
-            Matrix.rotateM(view, 0, -touchPitch, 1f, 0f, 0f)
+        Matrix.setIdentityM(view, 0)
+        Matrix.rotateM(view, 0, -touchPitch, 1f, 0f, 0f)
         
-            if (!useFlow && m != null) {
-                VyroMath.viewFromSensor(m, displayDeg, tmp)
-                if (needRecenter) { baseYaw = VyroMath.yawOfView(tmp); needRecenter = false }
-                Matrix.multiplyMM(eyeView, 0, view, 0, tmp, 0)
-                System.arraycopy(eyeView, 0, view, 0, 16)
-                Matrix.rotateM(view, 0, baseYaw, 0f, 1f, 0f)
-                tracking = "giroscopio"
-            } else {
-                val flow = if (useFlow) c?.getFlowYaw() ?: 0f else 0f
-                val delta = (flow - lastFlow) * camGain
-                lastFlow = flow
-                val heading = if (compass && useFlow) s?.heading(displayDeg) else null
-                camYaw = yawFusion.update(delta, heading)
-                shownYaw += (camYaw - shownYaw) * 0.45f
+        if (!useFlow && m != null) {
+            VyroMath.viewFromSensor(m, displayDeg, tmp)
+            if (needRecenter) { baseYaw = VyroMath.yawOfView(tmp); needRecenter = false }
+            Matrix.multiplyMM(eyeView, 0, view, 0, tmp, 0)
+            System.arraycopy(eyeView, 0, view, 0, 16)
+            Matrix.rotateM(view, 0, baseYaw, 0f, 1f, 0f)
+            tracking = "giroscopio"
+        } else {
+            val flow = if (useFlow) c?.getFlowYaw() ?: 0f else 0f
+            val delta = (flow - lastFlow) * camGain
+            lastFlow = flow
+            val heading = if (compass && useFlow) s?.heading(displayDeg) else null
+            camYaw = yawFusion.update(delta, heading)
+            shownYaw += (camYaw - shownYaw) * 0.45f
             
-                if (needRecenter && useFlow) { 
-                    baseYaw = camYaw
-                    shownYaw = camYaw
-                    needRecenter = false 
+            if (needRecenter && useFlow) { 
+                baseYaw = camYaw
+                shownYaw = camYaw
+                needRecenter = false 
             }
             
-            // 2. Definimos roll y pitch UNA SOLA VEZ aquí, usando la firma original de 2 argumentos
             val roll = rollFilter.filter(if (s != null) VyroMath.rollFromGravity(s.gx, s.gy, displayDeg) else 0f, dt)
             val pitch = pitchFilter.filter(s?.pitch ?: 0f, dt)
             
-            // 3. AQUÍ ESTÁ LA MAGIA (Bloqueo de Horizonte):
-            // Si estamos en modo VR (stereoMode = true), IGNORAMOS la rotación de roll.
-            // El mundo se mantiene "plano" aunque el usuario ladee la cabeza.
             if (!stereoMode) {
                 Matrix.rotateM(view, 0, roll, 0f, 0f, 1f)
             }
@@ -684,13 +688,30 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
         val valid = fpsSince > 0 && now - fpsSince < 4000
         frames = 0; fpsSince = now
         if (!valid) return
+        
+        // FIX: Solo ajustar renderScale, NO tocar handTracker.interval
         if (fps < 45f || thermalHot) {
             renderScale = (renderScale - 0.1f).coerceAtLeast(0.7f)
-            handTracker?.interval = 110L
         } else if (fps > 56f) {
             renderScale = (renderScale + 0.05f).coerceAtMost(1.1f)
-            handTracker?.interval = 50L
         }
+        
+        // NUEVO: Ajustar gamma y brillo según condiciones de luz
+        val targetBrightness = cameraProvider?.invoke()?.averageBrightness ?: 0.5f
+        
+        if (targetBrightness < 0.3f) {
+            adaptiveGamma = 1.0f + (0.3f - targetBrightness) * 2.0f
+            adaptiveBrightness = (0.3f - targetBrightness) * 0.3f
+        } else if (targetBrightness > 0.7f) {
+            adaptiveGamma = 1.0f - (targetBrightness - 0.7f) * 0.5f
+            adaptiveBrightness = 0.0f
+        } else {
+            adaptiveGamma = 1.0f
+            adaptiveBrightness = 0.0f
+        }
+        
+        // NUEVO: Adaptar resolución de cámara
+        cameraProvider?.invoke()?.adaptResolution(fps, thermalHot)
     }
 
     private fun updateCameraUv(aspect: Float) {
@@ -742,6 +763,7 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
         if (!trash.remove(t)) return
         score++
         onScore?.invoke(score)
+        hapticManager.activate() // Vibración al limpiar
         if (trash.isEmpty()) { spawnTrash(); onMessage?.invoke("¡Limpio! Llega más basura") }
     }
 
@@ -812,37 +834,98 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
     }
 
     private fun updateHand() {
-    handStates = handTracker?.hands ?: emptyList()
-    
-    if (handStates.isEmpty()) {
-        if (pinched) pointerUp(cursorX, cursorY)
-        pinched = false; cursorOn = false; handNdc = null; palmSince = 0L
-        dwellTarget = -1; lastScrollY = 0f
-        return
+        handStates = handTracker?.hands ?: emptyList()
+        
+        if (handStates.isEmpty()) {
+            if (pinched) pointerUp(cursorX, cursorY)
+            pinched = false; cursorOn = false; handNdc = null; palmSince = 0L
+            dwellTarget = -1; lastScrollY = 0f
+            return
+        }
+
+        val mainHand = handStates.maxByOrNull { it.x } ?: return
+        
+        val (tx, ty) = imageToNdc(Pair(mainHand.x, mainHand.y))
+        if (!cursorOn) { cursorX = tx; cursorY = ty; cursorOn = true }
+        
+        val k = (0.4f + hypot(tx - cursorX, ty - cursorY) * 5f).coerceAtMost(0.95f)
+        cursorX += (tx - cursorX) * k
+        cursorY += (ty - cursorY) * k
+        handNdc = Pair(cursorX, cursorY)
+
+        if (mainHand.pinch && !pinched) pointerDown(cursorX, cursorY)
+        else if (mainHand.pinch) pointerMove(cursorX, cursorY)
+        else if (pinched) pointerUp(cursorX, cursorY)
+        pinched = mainHand.pinch
+
+        val now = SystemClock.uptimeMillis()
+
+        if (!palmEnabled || !mainHand.open || pinched || hypot(tx - cursorX, ty - cursorY) > 0.08f) {
+            if (!mainHand.open) palmSince = 0L else if (palmSince > 0L) palmSince = now
+        } else if (palmSince == 0L) {
+            palmSince = now
+        } else if (palmSince > 0L && now - palmSince > 1500) {
+            dockYaw = currentYaw(); dockOff = 0f
+            palmSince = -1L
+        }
+
+        val pointed = handNdc?.let { pick(it.first, it.second) }
+        val currentTarget = pointed?.first ?: -1
+
+        // NUEVO: Dwell con tolerancia de zona
+        if (currentTarget != dwellTarget && hypot(cursorX - (dwellTarget % 10).toFloat() * 0.1f, cursorY - (dwellTarget / 10).toFloat() * 0.1f) > dwellTolerance) {
+            dwellTarget = currentTarget
+            dwellSince = now
+        } else if (currentTarget >= 0 && !pinched) {
+            if (now - dwellSince >= dwellTimeMs) {
+                pointed?.let { activate(currentTarget, it.second, it.third) }
+                dwellSince = now
+                showMessage("Activado por gesto")
+            }
+        }
+
+        // Scroll con dos dedos
+        val landmarks = mainHand.landmarks
+        if (landmarks != null && landmarks.size >= 13) {
+            val indexTip = landmarks[8]
+            val middleTip = landmarks[12]
+
+            val dist = kotlin.math.hypot(
+                (indexTip.first - middleTip.first).toDouble(),
+                (indexTip.second - middleTip.second).toDouble()
+            )
+
+            if (dist < 0.15 && !mainHand.pinch) {
+                val avgY = (indexTip.second + middleTip.second) / 2f
+                if (lastScrollY != 0f) {
+                    val delta = lastScrollY - avgY
+                    if (kotlin.math.abs(delta.toDouble()) > 0.02) {
+                        if (panelVisible || uiVisible) {
+                            val scrollPixels = (delta * 1200f).toInt()
+                            val targetY = (if (panelVisible) FloatingApp.H else FloatingUi.H) / 2
+                            onPanelSwipe?.invoke(
+                                500, targetY, 500, targetY + scrollPixels, 100L
+                            )
+                        }
+                    }
+                }
+                lastScrollY = avgY
+            } else {
+                lastScrollY = 0f
+            }
+        }
     }
-
-    // Usar la mano derecha (o la que esté más a la derecha) como mano principal
-    val mainHand = handStates.maxByOrNull { it.x } ?: return
-    
-    val (tx, ty) = imageToNdc(Pair(mainHand.x, mainHand.y))
-    if (!cursorOn) { cursorX = tx; cursorY = ty; cursorOn = true }
-    
-    val k = (0.4f + hypot(tx - cursorX, ty - cursorY) * 5f).coerceAtMost(0.95f)  // Era 0.15f a 0.8f
-    cursorX += (tx - cursorX) * k
-    cursorY += (ty - cursorY) * k
-    handNdc = Pair(cursorX, cursorY)
-
-    if (mainHand.pinch && !pinched) pointerDown(cursorX, cursorY)
-    else if (mainHand.pinch) pointerMove(cursorX, cursorY)
-    else if (pinched) pointerUp(cursorX, cursorY)
-    pinched = mainHand.pinch
-
-    // ... resto del código igual
-}
        
     private fun updateGame() {
         val ht = handTracker
         if (!gameMode || ht == null) return
+        
+        // NUEVO: Mover basura lentamente
+        for (i in trash.indices) {
+            val t = trash[i]
+            trash[i] = Trash(t.x + t.vx, t.z + t.vz, t.vx, t.vz, t.size)
+        }
+        
         handNdc?.let { h -> trashAt(h.first, h.second, 0.18f)?.let { clean(it) } }
         for (o in ht.objects) {
             if (trash.size >= 12) break
@@ -851,7 +934,11 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
             if (d[1] > -0.05f) continue
             val k = floorY / d[1]
             val x = d[0] * k; val z = d[2] * k
-            if (hypot(x, z) < 5f && trash.none { hypot(it.x - x, it.z - z) < 0.45f }) trash.add(Trash(x, z))
+            if (hypot(x, z) < 5f && trash.none { hypot(it.x - x, it.z - z) < 0.45f }) {
+                val vx = Random.nextFloat() * 0.02f - 0.01f
+                val vz = Random.nextFloat() * 0.02f - 0.01f
+                trash.add(Trash(x, z, vx, vz, 1f))
+            }
         }
     }
 
@@ -885,7 +972,7 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
         when (id) {
             in 0..99 -> {
                 onDockClick?.invoke(id)
-                hapticManager.activate() // Vibración al activar dock
+                hapticManager.activate()
             }
             100 -> onPanelBack?.invoke()
             102 -> panelScale = (panelScale - 0.15f).coerceAtLeast(0.55f)
@@ -896,7 +983,7 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
             113 -> onUiClose?.invoke()
             200 -> {
                 onPanelTap?.invoke((u * FloatingApp.W).toInt(), (v * FloatingApp.H).toInt())
-                hapticManager.click() // Vibración al tocar app flotante
+                hapticManager.click()
             }
         }
     }
@@ -939,23 +1026,18 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
         startTime = SystemClock.uptimeMillis()
         val hit = pick(nx, ny)
         
-        // Guardamos CUALQUIER target válido (dock, barra, panel, ui)
         downTarget = hit?.first ?: 0
         
         if (hit != null) {
             startUv = Pair(hit.second, hit.third)
             endUv = startUv
-            // Enviar evento DOWN a la UI de Shizuku si corresponde
             if (downTarget == 300) ui(MotionEvent.ACTION_DOWN, startUv)
         }
     }
 
     private fun pointerMove(nx: Float, ny: Float) {
-        // Umbral aumentado a 0.06f para dar margen al temblor natural de la mano en VR
-        // Solo se considera "arrastre real" si se mueve más que eso
         if (hypot(nx - startX, ny - startY) > 0.06f) dragged = true
         
-        // Si es un handle (barra para mover ventanas), mover la ventana directamente
         if (isHandle(downTarget)) { 
             moveWindow(downTarget, nx, ny)
             return 
@@ -964,51 +1046,56 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
         val uv = uvOn(downTarget, nx, ny) ?: return
         endUv = uv
         
-        // Enviar evento MOVE a la UI de Shizuku solo si realmente se está arrastrando
         if (downTarget == 300 && dragged) {
             ui(MotionEvent.ACTION_MOVE, uv)
         }
     }
 
     private fun pointerUp(nx: Float, ny: Float) {
-    val target = downTarget
-    downTarget = 0
-    
-    if (isHandle(target)) return
-    
-    when {
-        target == 300 -> {
-            ui(MotionEvent.ACTION_UP, if (dragged) endUv else startUv)
-            if (!dragged) hapticManager.click() // Vibración al hacer click en UI
-        }
-        target == 200 && dragged -> onPanelSwipe?.invoke(
-            (startUv.first * FloatingApp.W).toInt(), (startUv.second * FloatingApp.H).toInt(),
-            (endUv.first * FloatingApp.W).toInt(), (endUv.second * FloatingApp.H).toInt(),
-            SystemClock.uptimeMillis() - startTime
-        )
-        target == 200 -> activate(200, startUv.first, startUv.second)
-        target in 1..199 -> {
-            if (!dragged) {
-                activate(target, startUv.first, startUv.second)
+        val target = downTarget
+        downTarget = 0
+        
+        if (isHandle(target)) return
+        
+        when {
+            target == 300 -> {
+                ui(MotionEvent.ACTION_UP, if (dragged) endUv else startUv)
+                if (!dragged) hapticManager.click()
             }
-        }
-        !dragged -> {
-            val t = if (gameMode) trashAt(nx, ny, 0.2f) else null
-            if (t != null) {
-                clean(t)
-                hapticManager.activate() // Vibración al limpiar basura
-            } else {
-                val now = SystemClock.uptimeMillis()
-                if (now - lastTap < 350) recenter()
-                lastTap = now
+            target == 200 && dragged -> onPanelSwipe?.invoke(
+                (startUv.first * FloatingApp.W).toInt(), (startUv.second * FloatingApp.H).toInt(),
+                (endUv.first * FloatingApp.W).toInt(), (endUv.second * FloatingApp.H).toInt(),
+                SystemClock.uptimeMillis() - startTime
+            )
+            target == 200 -> activate(200, startUv.first, startUv.second)
+            target in 1..199 -> {
+                if (!dragged) {
+                    activate(target, startUv.first, startUv.second)
+                }
+            }
+            !dragged -> {
+                val t = if (gameMode) trashAt(nx, ny, 0.2f) else null
+                if (t != null) {
+                    clean(t)
+                } else {
+                    val now = SystemClock.uptimeMillis()
+                    if (now - lastTap < 350) recenter()
+                    lastTap = now
+                }
             }
         }
     }
-}
 
     private fun updateGaze() {
         val pointed = handNdc?.let { pick(it.first, it.second) }
         hover = pointed?.first?.takeIf { it < 100 } ?: -1
+        
+        // NUEVO: Feedback de hover con vibración
+        if (hover != lastHover && hover >= 0) {
+            hapticManager.hover()
+        }
+        lastHover = hover
+        
         if (carry != 0) {
             moveWindow(carry, 0f, 0f)
             if (SystemClock.uptimeMillis() > carryUntil) carry = 0
@@ -1121,7 +1208,7 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
         }
 
         if (gameMode) for (t in trash) {
-            setModel(0f, t.x, floorY + 0.18f, t.z)
+            setModel(0f, t.x, floorY + 0.18f, t.z, t.size, t.size)
             drawColor(cubeVerts, GLES20.GL_LINES, cubeVerts.capacity() / 3, 1f, 0.35f, 0.15f, 1f)
         }
 
@@ -1161,10 +1248,8 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
         } else setModel(dockYaw, 0f, handleY - 0.1f, -dockDist, 0.8f, 0.1f)
         drawBitmap(statusTex)
 
-        // Dibujar esqueleto de la mano en el espacio 2D superpuesto
         drawHandSkeleton()
 
-        // Dedo detectado (amarillo) y mira del visor
         handNdc?.let { (x, y) ->
             Matrix.setIdentityM(model, 0)
             Matrix.translateM(model, 0, x, y, 0f)
@@ -1194,6 +1279,8 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
         GLES20.glUniform2f(postCenter, center, 0f)
         GLES20.glUniform1f(postSize, imageSize)
         GLES20.glUniform1f(postAspect, aspect)
+        GLES20.glUniform1f(postGamma, adaptiveGamma) // NUEVO: Pasar gamma al shader
+        GLES20.glUniform1f(postBrightness, adaptiveBrightness) // NUEVO: Pasar brillo al shader
         postQuad.position(0)
         GLES20.glEnableVertexAttribArray(postPos)
         GLES20.glVertexAttribPointer(postPos, 2, GLES20.GL_FLOAT, false, 16, postQuad)
@@ -1247,50 +1334,32 @@ class Renderer(private val context: android.content.Context) : GLSurfaceView.Ren
     }
 
     private fun drawHandSkeleton() {
-    val connections = listOf(
-        0 to 1, 1 to 2, 2 to 3, 3 to 4,
-        0 to 5, 5 to 6, 6 to 7, 7 to 8,
-        0 to 9, 9 to 10, 10 to 11, 11 to 12,
-        0 to 13, 13 to 14, 14 to 15, 15 to 16,
-        0 to 17, 17 to 18, 18 to 19, 19 to 20
-    )
+        val connections = listOf(
+            0 to 1, 1 to 2, 2 to 3, 3 to 4,
+            0 to 5, 5 to 6, 6 to 7, 7 to 8,
+            0 to 9, 9 to 10, 10 to 11, 11 to 12,
+            0 to 13, 13 to 14, 14 to 15, 15 to 16,
+            0 to 17, 17 to 18, 18 to 19, 19 to 20
+        )
 
-    GLES20.glEnable(GLES20.GL_BLEND)
-    GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-    GLES20.glLineWidth(4f)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glLineWidth(4f)
 
-    // Dibujar esqueleto de cada mano detectada
-    for (hand in handStates) {
-        val landmarks = hand.landmarks ?: continue
-        if (landmarks.size < 21) continue
+        for (hand in handStates) {
+            val landmarks = hand.landmarks ?: continue
+            if (landmarks.size < 21) continue
 
-        for ((start, end) in connections) {
-            val p1 = imageToNdc(landmarks[start])
-            val p2 = imageToNdc(landmarks[end])
-            val lineVerts = floats(p1.first, p1.second, 0f, p2.first, p2.second, 0f)
-            
-            Matrix.setIdentityM(model, 0)
-            drawColor(lineVerts, GLES20.GL_LINES, 2, 0f, 0.9f, 1f, 0.7f, model)
+            for ((start, end) in connections) {
+                val p1 = imageToNdc(landmarks[start])
+                val p2 = imageToNdc(landmarks[end])
+                val lineVerts = floats(p1.first, p1.second, 0f, p2.first, p2.second, 0f)
+                
+                Matrix.setIdentityM(model, 0)
+                drawColor(lineVerts, GLES20.GL_LINES, 2, 0f, 0.9f, 1f, 0.7f, model)
+            }
         }
-    }
-    GLES20.glDisable(GLES20.GL_BLEND)
-}
-
-    private fun landmarkToWorld(landmark: Pair<Float, Float>, distance: Float): FloatArray {
-        // 1. Aplicar el MISMO ajuste de espejo que usa la cámara y el cursor
-        val rawX = if (flipX) 1f - landmark.first else landmark.first
-        
-        // 2. Calcular X e Y exactamente como lo hace imageToNdc (que ya sabemos que funciona)
-        val ndcX = (rawX - 0.5f) * 2f / camScaleX * bgScale
-        val ndcY = (0.5f - landmark.second) * 2f / camScaleY * bgScale
-        
-        // 3. Proyectar a 3D. Multiplicamos por 'distance' para que el tamaño visual 
-        // se mantenga consistente sin importar qué tan lejos lo dibujemos.
-        val worldX = ndcX * distance
-        val worldY = ndcY * distance
-        val worldZ = -distance
-        
-        return floatArrayOf(worldX, worldY, worldZ)
+        GLES20.glDisable(GLES20.GL_BLEND)
     }
     
     private fun buildProgram(vs: String, fs: String): Int {
