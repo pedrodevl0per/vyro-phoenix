@@ -37,6 +37,8 @@ class HandTracker(private val context: Context) {
 
     private var pinching = false
     private var pinchFrames = 0
+    
+    // Intervalo reducido a 25ms para máxima fluidez (40 FPS de detección)
     @Volatile var interval = 25L
     private var lastSeen = 0L
 
@@ -52,17 +54,17 @@ class HandTracker(private val context: Context) {
         tried = true
         val status = StringBuilder()
         try {
-           handLandmarker = HandLandmarker.createFromOptions(
-               context,
-               HandLandmarker.HandLandmarkerOptions.builder()
-                   .setBaseOptions(base("hand_landmarker.task"))
-                   .setRunningMode(RunningMode.VIDEO)
-                   .setNumHands(1)
-                   .setMinHandDetectionConfidence(0.75f)  // Era 0.6f - más estricto
-                   .setMinHandPresenceConfidence(0.75f)   // Era 0.6f - más estricto
-                   .setMinTrackingConfidence(0.6f)        // Era 0.5f - más estricto
-                   .build()
-           )
+            handLandmarker = HandLandmarker.createFromOptions(
+                context,
+                HandLandmarker.HandLandmarkerOptions.builder()
+                    .setBaseOptions(base("hand_landmarker.task"))
+                    .setRunningMode(RunningMode.VIDEO)
+                    .setNumHands(1) // 1 mano para máxima estabilidad y rendimiento
+                    .setMinHandDetectionConfidence(0.75f)  // Más estricto: menos falsos positivos
+                    .setMinHandPresenceConfidence(0.75f)   // Más estricto
+                    .setMinTrackingConfidence(0.6f)        // Más estricto
+                    .build()
+            )
             status.append("Manos: OK")
         } catch (e: Throwable) {
             Log.e("VYRO", "HandLandmarker", e)
@@ -115,22 +117,33 @@ class HandTracker(private val context: Context) {
     }
 
     private fun detect(raw: Bitmap, degrees: Float, now: Long) {
-    if (!tried) init()
-    if (handLandmarker == null && objectDetector == null) return
-    
-    val m = Matrix().apply { postRotate(degrees) }
-    val bmp = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
-    val mp = BitmapImageBuilder(bmp).build()
+        if (!tried) init()
+        if (handLandmarker == null && objectDetector == null) return
+        
+        val m = Matrix().apply { postRotate(degrees) }
+        val bmp = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+        val mp = BitmapImageBuilder(bmp).build()
 
-    val allHands = handLandmarker?.detectForVideo(mp, now)?.landmarks()
-    
-    if (allHands != null && allHands.isNotEmpty()) {
-        // Procesar ambas manos
-        hands = allHands.take(2).map { pts ->
-            if (kotlin.math.hypot(
-                    (pts[9].x() - pts[0].x()) * bmp.width, (pts[9].y() - pts[0].y()) * bmp.height
-                ) > bmp.width * 0.04f
-            ) {
+        // 1. Obtenemos todas las manos detectadas
+        val allHands = handLandmarker?.detectForVideo(mp, now)?.landmarks()
+        
+        if (allHands != null && allHands.isNotEmpty()) {
+            // 2. Filtramos: solo nos quedamos con manos que tengan un tamaño mínimo real
+            // Esto elimina los "falsos positivos" donde detecta una mancha como mano
+            val validHands = allHands.filter { pts ->
+                val wrist = pts[0]
+                val middleTip = pts[12]
+                val handSize = kotlin.math.hypot(
+                    (middleTip.x() - wrist.x()) * bmp.width,
+                    (middleTip.y() - wrist.y()) * bmp.height
+                )
+                handSize > bmp.width * 0.08f // Debe ocupar al menos el 8% del ancho de la imagen
+            }
+
+            if (validHands.isNotEmpty()) {
+                // Tomamos la mano más prominente (la primera que pasó el filtro)
+                val pts = validHands.first()
+                
                 val xs = FloatArray(21) { pts[it].x() * bmp.width }
                 val ys = FloatArray(21) { pts[it].y() * bmp.height }
                 val (ratio, open) = VyroMath.handGesture(xs, ys)
@@ -141,33 +154,64 @@ class HandTracker(private val context: Context) {
                 val dy = (thumbTip.y() - indexTip.y()).toDouble()
                 val pinchDist2D = kotlin.math.sqrt(dx * dx + dy * dy)
 
-                val pinchFrames = if (pinchDist2D < 0.08) pinchFrames + 1 else 0
-                val pinching = if (pinching) pinchDist2D < 0.12 else pinchFrames >= 2
+                // 3. Lógica de histeresis CORRECTA a nivel de clase (no redefinida como val local)
+                pinchFrames = if (pinchDist2D < 0.08) pinchFrames + 1 else 0
+                
+                if (pinching) {
+                    // Si ya está pellizcando, requiere separarse más de 0.12 para soltarse
+                    pinching = pinchDist2D < 0.12 
+                } else {
+                    // Si no está pellizcando, requiere 2 frames seguidos < 0.08 para activarse
+                    pinching = pinchFrames >= 2 
+                }
                 
                 val landmarksList = pts.map { Pair(it.x(), it.y()) }
                 
-                Hand(
+                // Asignamos a la propiedad de la clase
+                this.hands = listOf(Hand(
                     x = (pts[4].x() + pts[8].x()) / 2f, 
                     y = (pts[4].y() + pts[8].y()) / 2f, 
                     pinch = pinching, 
                     open = open,
                     landmarks = landmarksList
-                )
-            } else null
-        }.filterNotNull()
-        
-        lastSeen = now
-    } else if (now - lastSeen > 300) {
-        hands = emptyList()
+                ))
+                lastSeen = now
+            } else {
+                // Mano detectada pero demasiado pequeña (probablemente ruido)
+                if (now - lastSeen > 300) {
+                    this.hands = emptyList()
+                    pinching = false
+                    pinchFrames = 0
+                }
+            }
+        } else {
+            // No se detectó ninguna mano
+            if (now - lastSeen > 300) {
+                this.hands = emptyList()
+                pinching = false
+                pinchFrames = 0
+            }
+        }
+
+        if (detectObjects && frame++ % 10 == 0) {
+            objects = objectDetector?.detectForVideo(mp, now)?.detections()?.map {
+                val b = it.boundingBox()
+                Pair((b.left + b.right) / 2f / bmp.width, b.bottom / bmp.height)
+            } ?: emptyList()
+        } else if (!detectObjects) {
+            objects = emptyList()
+        }
+        mp.close()
     }
 
-    if (detectObjects && frame++ % 10 == 0) {
-        objects = objectDetector?.detectForVideo(mp, now)?.detections()?.map {
-            val b = it.boundingBox()
-            Pair((b.left + b.right) / 2f / bmp.width, b.bottom / bmp.height)
-        } ?: emptyList()
-    } else if (!detectObjects) {
-        objects = emptyList()
+    fun close() {
+        if (worker.isShutdown) return
+        worker.execute {
+            try { handLandmarker?.close() } catch (_: Throwable) {}
+            try { objectDetector?.close() } catch (_: Throwable) {}
+            handLandmarker = null
+            objectDetector = null
+        }
+        worker.shutdown()
     }
-    mp.close()
 }
