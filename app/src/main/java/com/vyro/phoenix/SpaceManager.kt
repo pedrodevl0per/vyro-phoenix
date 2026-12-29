@@ -3,6 +3,7 @@ package com.vyro.phoenix
 import android.content.Context
 import android.content.SharedPreferences
 import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 
 data class SpaceState(
     val name: String,
@@ -19,14 +20,14 @@ data class SpaceState(
     val distortionK1: Float = 0.18f,
     val distortionK2: Float = 0.05f,
     val vignette: Float = 0.2f,
-    val openApps: List<String> = emptyList()
+    val openApps: List<String> = emptyList() // Paquetes de apps flotantes abiertas
 )
 
 class SpaceManager(private val context: Context) {
     
     companion object {
         private const val PREFS_NAME = "vyro_spaces"
-        const val MAX_SPACES = 5
+        private const val MAX_SPACES = 5
     }
     
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
