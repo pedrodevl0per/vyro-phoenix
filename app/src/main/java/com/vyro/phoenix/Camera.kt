@@ -3,7 +3,6 @@ package com.vyro.phoenix
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.hardware.camera2.CameraCharacteristics
 import android.os.SystemClock
 import android.util.Log
@@ -42,34 +41,18 @@ class Camera(
     @Volatile private var lastReference = 0L
     fun hasReferences() = SystemClock.uptimeMillis() - lastReference < 1500
 
-    // NUEVO: Autoexposición inteligente
-    @Volatile var averageBrightness = 0.5f
-        private set
-    private var autoExposureEnabled = true
-    private var currentExposureIndex = 0
-    private val prefs = ctx.getSharedPreferences("vyro", Context.MODE_PRIVATE)
-    private var manualBrightness = prefs.getFloat("bright", 0f)
-    private var exposureRange: Pair<Int, Int> = -3 to 3
-
     private class Lens(val id: String, val zoom: Float, val name: String, val hfov: Float, val back: Boolean) {
         val key = "$id@$zoom"
     }
     private val lenses = ArrayList<Lens>()
     private var current: Lens? = null
     private var bound: androidx.camera.core.Camera? = null
+    private val prefs = ctx.getSharedPreferences("vyro", Context.MODE_PRIVATE)
 
     /** Campo de visión horizontal de la cámara elegida, en grados. */
     @Volatile var hfov = 65f
         private set
     val lensName: String get() = current?.name ?: "buscando..."
-
-    // NUEVO: Resolución adaptativa
-    enum class Resolution(val width: Int, val height: Int) {
-        HD_720P(1280, 720),
-        HD_1080P(1920, 1080)
-    }
-    @Volatile var currentResolution = Resolution.HD_1080P
-        private set
 
     private fun wider(h: Float, zoom: Float) =
         Math.toDegrees(2.0 * kotlin.math.atan(kotlin.math.tan(Math.toRadians(h / 2.0)) / zoom)).toFloat()
@@ -87,6 +70,7 @@ class Camera(
                     Math.toDegrees(2.0 * kotlin.math.atan(size.width / (2.0 * focal))).toFloat() else 65f
                 val kind = if (!back) "Frontal" else if (h > 88f) "Ultra gran angular" else "Trasera"
                 lenses.add(Lens(c2.cameraId, 1f, "$kind (id ${c2.cameraId}, ${h.toInt()}°)", h, back))
+                // Muchos teléfonos dan el 0.5x como zoom menor a 1 de la cámara principal
                 val min = info.zoomState.value?.minZoomRatio ?: 1f
                 if (back && min < 0.95f) {
                     val wide = wider(h, min)
@@ -98,6 +82,7 @@ class Camera(
         }
     }
 
+    /** La elegida antes; si no, la trasera más amplia (el visor suele tapar la principal). */
     private fun chooseLens(): Lens? {
         val saved = prefs.getString("lens", null)
         return lenses.find { it.key == saved }
@@ -114,76 +99,25 @@ class Camera(
         return "Cámara: $lensName"
     }
 
+    private var brightness = prefs.getFloat("bright", 0f)
+
     /** -1 a 1 sobre la exposición automática. Devuelve false si la cámara no lo permite. */
     fun setBrightness(v: Float): Boolean {
-        manualBrightness = v
-        prefs.edit().putFloat("bright", v).apply()
-        autoExposureEnabled = false // Desactivar autoexposición si el usuario ajusta manualmente
+        brightness = v
         val cam = bound ?: return false
         val state = cam.cameraInfo.exposureState
         if (!state.isExposureCompensationSupported) return false
         val range = state.exposureCompensationRange
-        exposureRange = range.lower to range.upper
         val index = if (v >= 0) v * range.upper else -v * range.lower
         cam.cameraControl.setExposureCompensationIndex(Math.round(index))
-        currentExposureIndex = Math.round(index)
         return true
-    }
-
-    // NUEVO: Toggle de autoexposición
-    fun setAutoExposure(enabled: Boolean) {
-        autoExposureEnabled = enabled
-        if (!enabled) {
-            setBrightness(manualBrightness) // Restaurar valor manual
-        }
-    }
-
-    // NUEVO: Ajustar exposición automáticamente basado en brillo promedio
-    private fun adjustAutoExposure(brightness: Float) {
-        if (!autoExposureEnabled || bound == null) return
-        
-        val targetBrightness = 0.4f // Brillo objetivo
-        val threshold = 0.08f // Margen de tolerancia
-        val error = targetBrightness - brightness
-        
-        if (kotlin.math.abs(error) < threshold) return
-        
-        // Calcular ajuste proporcional al error
-        val adjustment = (error * 2.0f).toInt().coerceIn(exposureRange.first, exposureRange.second)
-        val newIndex = (currentExposureIndex + adjustment).coerceIn(exposureRange.first, exposureRange.second)
-        
-        if (newIndex != currentExposureIndex) {
-            currentExposureIndex = newIndex
-            bound?.cameraControl?.setExposureCompensationIndex(newIndex)
-            Log.d("VYRO", "Autoexposure: $newIndex (brillo: $brightness)")
-        }
-    }
-
-    // NUEVO: Cambiar resolución dinámicamente
-    fun setResolution(resolution: Resolution) {
-        if (currentResolution == resolution) return
-        currentResolution = resolution
-        Log.d("VYRO", "Resolution changed to: ${resolution.width}x${resolution.height}")
-        // Reiniciar el binding para aplicar la nueva resolución
-        if (active) {
-            lastFrame = null
-            bind()
-        }
-    }
-
-    // NUEVO: Adaptar resolución según FPS y temperatura
-    fun adaptResolution(fps: Float, thermalHot: Boolean) {
-        if (thermalHot && currentResolution == Resolution.HD_1080P) {
-            setResolution(Resolution.HD_720P)
-        } else if (!thermalHot && fps > 55f && currentResolution == Resolution.HD_720P) {
-            setResolution(Resolution.HD_1080P)
-        }
     }
 
     fun start() {
         active = true
         if (ActivityCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA)
             != PackageManager.PERMISSION_GRANTED) return
+        // Se vuelve a enlazar cada vez que OpenGL crea una textura nueva
         renderer.onSurfaceReady = { ContextCompat.getMainExecutor(ctx).execute { bindAsync() } }
         if (renderer.surfaceTexture != null) bindAsync()
     }
@@ -212,30 +146,21 @@ class Camera(
             .build()
         preview.setSurfaceProvider(ContextCompat.getMainExecutor(ctx)) { request ->
             val size = request.resolution
+            // El buffer tiene que medir lo que pide la cámara, si no sale negro o deformado
             st.setDefaultBufferSize(size.width, size.height)
             renderer.setCameraSize(size.width, size.height)
             val surface = Surface(st)
             request.provideSurface(surface, ContextCompat.getMainExecutor(ctx)) { surface.release() }
         }
 
-        // NUEVO: Usar resolución adaptativa
         val analysis = ImageAnalysis.Builder()
             .setTargetAspectRatio(AspectRatio.RATIO_16_9)
             .setTargetRotation(displayRotation)
-            .setTargetResolution(android.util.Size(currentResolution.width, currentResolution.height))
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
-        
         analysis.setAnalyzer(analysisExecutor) { image ->
             try {
-                // NUEVO: Calcular brillo promedio para autoexposición
-                val brightness = calculateAverageBrightness(image)
-                averageBrightness = brightness
-                
-                // NUEVO: Ajustar exposición automáticamente
-                adjustAutoExposure(brightness)
-                
                 if (needFlow) analyzeFlow(image) else lastFrame = null
                 if (renderer.scanMode) analyzeFloor(image)
                 handTracker.analyze(image)
@@ -264,24 +189,11 @@ class Camera(
             bound = cam
             current = lens
             hfov = lens?.hfov ?: 65f
-            
-            // Guardar rango de exposición
-            val state = cam.cameraInfo.exposureState
-            if (state.isExposureCompensationSupported) {
-                exposureRange = state.exposureCompensationRange.lower to state.exposureCompensationRange.upper
-            }
-            
             if (lens != null) cam.cameraControl.setZoomRatio(lens.zoom)
-            
-            // Restaurar brillo manual o activar autoexposición
-            if (autoExposureEnabled) {
-                cam.cameraControl.setExposureCompensationIndex(0)
-                currentExposureIndex = 0
-            } else {
-                setBrightness(manualBrightness)
-            }
+            setBrightness(brightness)
         } catch (e: Exception) {
             if (lens != null && lenses.size > 1) {
+                // Esa cámara no sirve: se quita y se prueba otra
                 lenses.remove(lens)
                 prefs.edit().remove("lens").apply()
                 renderer.onMessage?.invoke("La cámara ${lens.name} no está disponible")
@@ -290,54 +202,12 @@ class Camera(
         }
     }
 
-    // NUEVO: Calcular brillo promedio de forma eficiente
-    private fun calculateAverageBrightness(image: ImageProxy): Float {
-        val w = image.width
-        val h = image.height
-        val plane = image.planes[0]
-        val buf = plane.buffer
-        val rot = image.imageInfo.rotationDegrees
-        val sideways = rot == 90 || rot == 270
-        val outW = if (sideways) h else w
-        val outH = if (sideways) w else h
-        
-        // Muestrear cada 8 píxeles para rendimiento (64 muestras totales en 32x18)
-        val cols = 32
-        val rows = 18
-        var totalBrightness = 0f
-        var sampleCount = 0
-        
-        for (row in 0 until rows) {
-            for (col in 0 until cols) {
-                val ux = col * outW / cols
-                val uy = row * outH / rows
-                val x: Int
-                val y: Int
-                when (rot) {
-                    90 -> { x = uy; y = outW - 1 - ux }
-                    180 -> { x = outW - 1 - ux; y = outH - 1 - uy }
-                    270 -> { x = outH - 1 - uy; y = ux }
-                    else -> { x = ux; y = uy }
-                }
-                val o = y * plane.rowStride + x * plane.pixelStride
-                val r = buf.get(o).toInt() and 0xFF
-                val g = buf.get(o + 1).toInt() and 0xFF
-                val b = buf.get(o + 2).toInt() and 0xFF
-                // Fórmula de luminancia perceptual
-                val brightness = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
-                totalBrightness += brightness
-                sampleCount++
-            }
-        }
-        
-        return if (sampleCount > 0) totalBrightness / sampleCount else 0.5f
-    }
-
     private fun fail(e: Exception) {
         Log.e("VYRO", "Cámara: ${e.message}")
         renderer.onMessage?.invoke("Cámara: ${e.message}")
     }
 
+    /** Giroscopio por cámara: sigue la imagen en chico (160x90) y acumula el giro. */
     private fun analyzeFlow(image: ImageProxy) {
         val w = image.width; val h = image.height
         val plane = image.planes[0]
@@ -350,6 +220,7 @@ class Camera(
         val small = IntArray(sw * sh)
         for (j in 0 until sh) for (i in 0 until sw) {
             var sum = 0
+            // promedio de 4 puntos: menos ruido con poca luz
             for (k in 0 until 4) {
                 val ux = (i * 2 + (k and 1)) * outW / (sw * 2)
                 val uy = (j * 2 + (k shr 1)) * outH / (sh * 2)
@@ -370,6 +241,7 @@ class Camera(
         if (shift == null) { lastFrame = small; held = 0; return }
         lastReference = SystemClock.uptimeMillis()
         val moved = kotlin.math.abs(shift.first) >= 0.35f
+        // Lo lento se acumula contra la misma referencia; el temblor se ignora
         if (!moved && ++held < 8) return
         lastFrame = small; held = 0
         if (moved) flowYaw -= shift.first * (hfov / sw)
@@ -377,6 +249,7 @@ class Camera(
 
     private var lastScan = 0L
 
+    /** Reduce la imagen (ya derecha) a 32x18 colores y marca cuáles son piso. */
     private fun analyzeFloor(image: ImageProxy) {
         val now = SystemClock.uptimeMillis()
         if (now - lastScan < 200) return
