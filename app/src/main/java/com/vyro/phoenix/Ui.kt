@@ -261,44 +261,6 @@ object Ui {
         override fun getItemCount(): Int = items.size
     }
 
-    fun showSpaceSlots(
-    context: Context,
-    parent: ViewGroup,
-    isSave: Boolean,
-    spaceManager: SpaceManager,
-    onSlotSelected: (Int) -> Unit
-) {
-    parent.removeAllViews()
-    val layout = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(32, 32, 32, 32)
-        setBackgroundColor(Color.argb(230, 20, 20, 34))
-    }
-    
-    val title = TextView(context).apply {
-        text = if (isSave) "Guardar espacio" else "Cargar espacio"
-        textSize = 24f
-        setTextColor(Color.WHITE)
-        gravity = Gravity.CENTER
-        setPadding(0, 0, 0, 32)
-    }
-    layout.addView(title)
-    
-    for (i in 0 until 5) {
-        val name = spaceManager.getSpaceName(i)
-        val hasContent = spaceManager.hasSpace(i)
-        val button = Button(context).apply {
-            text = "Slot $i: $name ${if (hasContent) "✓" else "(vacío)"}"
-            textSize = 18f
-            setPadding(16, 16, 16, 16)
-            setOnClickListener { onSlotSelected(i) }
-        }
-        layout.addView(button)
-    }
-    
-    parent.addView(layout)
-}
-    
     fun showClock(ctx: Context, container: FrameLayout, stereo: Boolean) {
         val content = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
