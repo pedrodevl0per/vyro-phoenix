@@ -16,7 +16,7 @@ class GLView @JvmOverloads constructor(
         setEGLContextClientVersion(2)
         setEGLConfigChooser(8, 8, 8, 8, 16, 0)
         preserveEGLContextOnPause = true
-        setRenderer(renderer)
+        setRenderer(Renderer(context))
         renderMode = RENDERMODE_CONTINUOUSLY
     }
 
