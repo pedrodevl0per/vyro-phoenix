@@ -26,7 +26,7 @@ import kotlin.math.hypot
 import kotlin.random.Random
 
 /** Todo el estado del mundo se toca solo desde el hilo de OpenGL (ver GLView). */
-class Renderer : GLSurfaceView.Renderer {
+class Renderer(private val context: android.content.Context) : GLSurfaceView.Renderer {
 
     @Volatile var sensorProvider: (() -> Sensors?)? = null
     @Volatile var cameraProvider: (() -> Camera?)? = null
