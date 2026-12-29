@@ -915,7 +915,10 @@ class Renderer : GLSurfaceView.Renderer {
 
     private fun activate(id: Int, u: Float, v: Float) {
         when (id) {
-            in 0..99 -> onDockClick?.invoke(id)
+            in 0..99 -> {
+                onDockClick?.invoke(id)
+                hapticManager.activate() // Vibración al activar dock
+            }
             100 -> onPanelBack?.invoke()
             102 -> panelScale = (panelScale - 0.15f).coerceAtLeast(0.55f)
             103 -> panelScale = (panelScale + 0.15f).coerceAtMost(1.45f)
@@ -923,7 +926,10 @@ class Renderer : GLSurfaceView.Renderer {
             111 -> uiScale = (uiScale - 0.15f).coerceAtLeast(0.55f)
             112 -> uiScale = (uiScale + 0.15f).coerceAtMost(1.45f)
             113 -> onUiClose?.invoke()
-            200 -> onPanelTap?.invoke((u * FloatingApp.W).toInt(), (v * FloatingApp.H).toInt())
+            200 -> {
+                onPanelTap?.invoke((u * FloatingApp.W).toInt(), (v * FloatingApp.H).toInt())
+                hapticManager.click() // Vibración al tocar app flotante
+            }
         }
     }
 
