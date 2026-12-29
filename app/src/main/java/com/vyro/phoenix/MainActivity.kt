@@ -20,11 +20,10 @@ class MainActivity : AppCompatActivity() {
     private var handTracker: HandTracker? = null
     private lateinit var floatingApp: FloatingApp
     private lateinit var floatingUi: FloatingUi
-    private lateinit var spaceManager: SpaceManager
     private var failed = false
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
 
-    // Control térmico: baja la calidad si el teléfono se calienta
+    // Si el teléfono se calienta, el renderer baja la calidad
     private val thermalCheck = object : Runnable {
         override fun run() {
             if (android.os.Build.VERSION.SDK_INT >= 29) {
@@ -36,7 +35,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // Carga todos los settings guardados en SharedPreferences al Renderer
     private fun applySettings() {
         val prefs = getSharedPreferences("vyro", Context.MODE_PRIVATE)
         val r = glView.renderer
@@ -72,7 +70,6 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
-            // Inicializar Shizuku y configurar la ventana inmersiva
             ShizukuBridge.ensureListener()
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -86,44 +83,18 @@ class MainActivity : AppCompatActivity() {
             glView = findViewById(R.id.gl)
             floatingApp = FloatingApp(this, glView.renderer) { showMsg(it) }
             floatingUi = FloatingUi(this, glView.renderer)
-            spaceManager = SpaceManager(this)
+            glView.renderer.onUiTouch = { action, x, y -> runOnUiThread { floatingUi.touch(action, x, y) } }
 
-            // Conectar los toques de la UI flotante al renderer
-            glView.renderer.onUiTouch = { action, x, y ->
-                runOnUiThread { floatingUi.touch(action, x, y) }
-            }
-
-            // Callbacks del renderer (todos vienen del hilo de OpenGL)
+            // El renderer avisa desde el hilo de OpenGL: todo pasa al hilo principal
             glView.renderer.onDockClick = { idx -> runOnUiThread { handleDock(idx) } }
             glView.renderer.onPanelTap = { x, y -> floatingApp.tap(x, y) }
-            glView.renderer.onPanelSwipe = { x1, y1, x2, y2, ms ->
-                floatingApp.swipe(x1, y1, x2, y2, ms)
-            }
+            glView.renderer.onPanelSwipe = { x1, y1, x2, y2, ms -> floatingApp.swipe(x1, y1, x2, y2, ms) }
             glView.renderer.onPanelBack = { floatingApp.back() }
             glView.renderer.onPanelClose = { runOnUiThread { floatingApp.close() } }
-            glView.renderer.onPanelRecreated = {
-                runOnUiThread { floatingApp.reattach(); floatingUi.reattach() }
-            }
+            glView.renderer.onPanelRecreated = { runOnUiThread { floatingApp.reattach(); floatingUi.reattach() } }
             glView.renderer.onMessage = { m -> runOnUiThread { showMsg(m) } }
+
             glView.renderer.onUiClose = { runOnUiThread { floatingUi.hide() } }
-
-            // NUEVO: Callbacks para Espacios Persistentes
-            glView.renderer.onSaveSpace = { index ->
-                val state = glView.renderer.getCurrentState()
-                spaceManager.saveSpace(index, state)
-                showMsg("💾 Espacio $index guardado: ${state.name}")
-            }
-            glView.renderer.onLoadSpace = { index ->
-                val state = spaceManager.loadSpace(index)
-                if (state != null) {
-                    glView.queueEvent { glView.renderer.applyState(state) }
-                    showMsg("📂 Espacio $index cargado: ${state.name}")
-                } else {
-                    showMsg("⚠️ Espacio $index vacío")
-                }
-            }
-
-            // Cargar settings y crear el hand tracker
             applySettings()
             val prefs = getSharedPreferences("vyro", Context.MODE_PRIVATE)
 
@@ -133,7 +104,6 @@ class MainActivity : AppCompatActivity() {
             }
             glView.renderer.handTracker = handTracker
 
-            // Configurar sensores y cámara
             sensors = Sensors(this)
             sensors?.useFSensor = prefs.getBoolean("fsensor", true)
             sensors?.compass = prefs.getBoolean("compass", false)
@@ -143,26 +113,23 @@ class MainActivity : AppCompatActivity() {
             glView.renderer.sensorProvider = { sensors }
             glView.renderer.cameraProvider = { camera }
 
-            // Pedir permiso de cámara si no lo tenemos
             if (ActivityCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 1)
             }
         } catch (t: Throwable) {
             failed = true
-            val tv = TextView(this).apply {
-                text = "ERROR AL INICIAR:\n${t.javaClass.simpleName}\n${t.message}"
-                setTextColor(0xFFFFFFFF.toInt())
-                setBackgroundColor(0xFF500000.toInt())
-                setPadding(32, 32, 32, 32)
-            }
+            val tv = TextView(this)
+            tv.text = "ERROR AL INICIAR:\n${t.javaClass.simpleName}\n${t.message}"
+            tv.setTextColor(0xFFFFFFFF.toInt())
+            tv.setBackgroundColor(0xFF500000.toInt())
+            tv.setPadding(32, 32, 32, 32)
             setContentView(tv)
         }
     }
 
     private fun showMsg(s: String) = glView.renderer.showMessage(s)
 
-    // Menú de configuración VR
     private fun showConfig() {
         val r = glView.renderer
         floatingUi.show { ctx, box ->
@@ -179,16 +146,11 @@ class MainActivity : AppCompatActivity() {
                     handler.post { showConfig() }
                 },
                 onBrightness = {
-                    if (camera?.setBrightness(it) == false) {
-                        showMsg("Esta cámara no permite ajustar el brillo")
-                    }
+                    if (camera?.setBrightness(it) == false) showMsg("Esta cámara no permite ajustar el brillo")
                 },
                 onVrReset = {
                     val edit = getSharedPreferences("vyro", Context.MODE_PRIVATE).edit()
-                    listOf(
-                        "vr_fov", "vr_size", "eyeLX", "eyeLY", "eyeLS",
-                        "eyeRX", "eyeRY", "eyeRS", "vr_k1", "vr_k2", "vig2", "ipd"
-                    ).forEach { edit.remove(it) }
+                    listOf("vr_fov", "vr_size", "eyeLX", "eyeLY", "eyeLS", "eyeRX", "eyeRY", "eyeRS", "vr_k1", "vr_k2", "vig2", "ipd").forEach { edit.remove(it) }
                     edit.apply()
                     applySettings()
                     handler.post { showConfig() }
@@ -197,45 +159,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // Manejo del dock (12 botones: 0-11)
     private fun handleDock(idx: Int) {
         val r = glView.renderer
-
-        // Mostrar UI solo para apps que la necesitan (Pizarra y Ajustes)
-        if (idx == 0 || idx == 5 || idx == 6 || idx == 9 || idx == 10 || idx == 11) {
-            r.uiDraws = idx == 6
-        }
-
+        if (idx == 0 || idx == 5 || idx == 6 || idx == 9) r.uiDraws = idx == 6
         when (idx) {
-            0 -> floatingUi.show { ctx, box ->
-                Ui.showApps(ctx, box, false) { pkg -> launchFloating(pkg) }
-            }
+            0 -> floatingUi.show { ctx, box -> Ui.showApps(ctx, box, false) { pkg -> launchFloating(pkg) } }
             1 -> launchFloating("com.google.android.youtube")
             2 -> launchFloating("com.spotify.music")
             3 -> launchFloating("org.wikipedia")
-            4 -> floatingApp.galleryPackage()?.let { launchFloating(it) }
-                ?: showMsg("No encontré una galería")
+            4 -> floatingApp.galleryPackage()?.let { launchFloating(it) } ?: showMsg("No encontré una galería")
             5 -> floatingUi.show { ctx, box -> Ui.showClock(ctx, box, false) }
             6 -> floatingUi.show { ctx, box -> Ui.showWhiteboard(ctx, box, false) }
             7 -> glView.queueEvent { r.toggleScan() }
             8 -> glView.queueEvent { r.toggleGame() }
-            9 -> floatingUi.show { ctx, box ->
-                Ui.showSpaceSlots(ctx, box, true, spaceManager) { index ->
-                    glView.renderer.onSaveSpace?.invoke(index)
-                    floatingUi.hide()
-                }
-            }
-            10 -> floatingUi.show { ctx, box ->
-                Ui.showSpaceSlots(ctx, box, false, spaceManager) { index ->
-                    glView.renderer.onLoadSpace?.invoke(index)
-                    floatingUi.hide()
-                }
-            }
-            11 -> showConfig()
+            9 -> showConfig()
         }
     }
 
-    // Lanza una app flotante con verificación de Shizuku
     private fun launchFloating(pkg: String) {
         if (!ShizukuBridge.binderAlive()) {
             showMsg("Shizuku no está iniciado")
@@ -279,24 +219,17 @@ class MainActivity : AppCompatActivity() {
         floatingApp.close()
     }
 
-    @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (!failed && floatingUi.isOpen) {
             floatingUi.hide()
         } else {
-            @Suppress("DEPRECATION")
             super.onBackPressed()
         }
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 1 && grantResults.isNotEmpty() &&
-            grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+        if (requestCode == 1 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             camera?.start()
         }
     }
