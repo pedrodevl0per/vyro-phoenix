@@ -10,13 +10,13 @@ class GLView @JvmOverloads constructor(
     attrs: AttributeSet? = null
 ) : GLSurfaceView(context, attrs) {
 
-    val renderer = Renderer()
+    val renderer = Renderer(context)
 
     init {
         setEGLContextClientVersion(2)
         setEGLConfigChooser(8, 8, 8, 8, 16, 0)
         preserveEGLContextOnPause = true
-        setRenderer(Renderer(context))
+        setRenderer(renderer)
         renderMode = RENDERMODE_CONTINUOUSLY
     }
 
